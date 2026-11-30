@@ -219,7 +219,15 @@ export function coverage(ont, ctx = {}) {
     perClass: classes.map((c) => {
       const ps = c.props || [];
       const ds = datasetOf(ont, c.id);
+      // Every table that realises the class, with how many of the class's properties
+      // it provides. A property is "full" when every table provides it.
+      const srcs = sourcesOf(ont, c.id);
+      const tableOfSrc = (s) => s.kind === "table" ? s.target.table : ((ctx.entities || []).find((e) => e.id === s.target.entityId) || {}).table;
+      const hasField = (p, t) => maps.some((m) => m.kind === "field" && m.classId === c.id && m.propId === p.id && (m.target.table === t || (!m.target.table && srcs.length === 1)));
+      const perSource = srcs.map((s) => { const t = tableOfSrc(s); return { mappingId: s.id, table: t, mapped: ps.filter((p) => hasField(p, t)).length, total: ps.length }; });
+      const full = srcs.length ? ps.filter((p) => perSource.every((x) => hasField(p, x.table))).length : 0;
       return { classId: c.id, name: c.name, dataset: ds ? (ds.kind === "table" ? ds.target.table : ds.target.entityId) : null, datasetKind: ds ? ds.kind : null, sources: srcCount(c.id),
+        tables: perSource.map((x) => x.table), perSource, propsFull: full,
         props: { mapped: ps.filter((p) => maps.some((m) => m.kind === "field" && m.classId === c.id && m.propId === p.id)).length, total: ps.length },
         rels: { mapped: rels.filter((r) => r.from === c.id && maps.some((m) => m.kind === "join" && m.relId === r.id)).length, total: rels.filter((r) => r.from === c.id).length },
         metrics: maps.filter((m) => m.kind === "metric" && m.classId === c.id).length };
@@ -272,8 +280,10 @@ export function drift(ont, ctx) {
       const r = (ont.rels || []).find((x) => x.id === m.relId);
       if (!r) return push(m, "error", "Mapping for a removed relationship", "The relationship is no longer in the ontology.");
       if (!(ctx.joins || []).some((j) => j.id === m.target.joinId)) {
-        const A = datasetOf(ont, r.from), B = datasetOf(ont, r.to);
-        const alt = A && B && (ctx.joins || []).find((j) => j.from === A.target.entityId && j.to === B.target.entityId);
+        // Any pair of tables realising the two classes may carry the join.
+        const As = sourcesOf(ont, r.from).filter((s) => s.kind === "dataset").map((s) => s.target.entityId);
+        const Bs = sourcesOf(ont, r.to).filter((s) => s.kind === "dataset").map((s) => s.target.entityId);
+        const alt = (ctx.joins || []).find((j) => As.includes(j.from) && Bs.includes(j.to));
         push(m, "error", `The join behind ${c.name} ${r.name} was removed`, alt ? "Another join connects the same datasets." : "No join connects the two datasets any more.",
           alt ? { kind: "updateTarget", mappingId: m.id, patch: { joinId: alt.id }, label: "Use the other join" } : null);
       }
@@ -297,7 +307,11 @@ export function describeTarget(m, ctx) {
   if (m.kind === "dataset") return e ? `${e.name} (${e.table})` : "missing dataset";
   if (m.kind === "table") return `${m.target.table} (catalog)`;
   if (m.kind === "field") return `${m.target.table || (e && e.table) || "?"}.${m.target.column}`;
-  if (m.kind === "join") { const j = (ctx.joins || []).find((x) => x.id === m.target.joinId); return j ? `${(j.fromKeys || [j.fromKey]).join("+")} = ${(j.toKeys || [j.toKey]).join("+")}` : "missing join"; }
+  if (m.kind === "join") { const j = (ctx.joins || []).find((x) => x.id === m.target.joinId); if (!j) return "missing join";
+    // Name the tables, since a class realised by several tables can join through any pair.
+    const tb = (id) => ((ctx.entities || []).find((e) => e.id === id) || {}).table;
+    const a = tb(j.from), b = tb(j.to);
+    return `${a ? a + "." : ""}${(j.fromKeys || [j.fromKey]).join("+")} = ${b ? b + "." : ""}${(j.toKeys || [j.toKey]).join("+")}`; }
   if (m.kind === "metric") { const x = (ctx.metrics || []).find((y) => y.id === m.target.metricId); return x ? x.name : "missing metric"; }
   return "—";
 }

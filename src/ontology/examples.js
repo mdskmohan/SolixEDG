@@ -30,6 +30,12 @@ export const EXAMPLE_TABLES = [
       col("CUSTOMER_ID", "VARCHAR", "Customer number, e.g. C-007", { pk: true }),
       col("NAME", "VARCHAR", "Customer name", { pii: true, nullable: false }),
       col("EMAIL", "VARCHAR", "Contact email", { pii: true })] },
+  { id: 9211, name: "CRM_ACCOUNTS", domain: "Commerce", owner: "maya.chen", steward: "dev.patel", db: "salesforce / CRM / CRM_ACCOUNTS", rows: "410K", size: "96 MB",
+    description: "Customer accounts from the CRM. One row per account; a second source of customers next to the warehouse view.", cols: [
+      col("ACCOUNT_ID", "VARCHAR", "CRM account number, e.g. A-00921", { pk: true }),
+      col("ACCOUNT_NAME", "VARCHAR", "Account name", { pii: true, nullable: false }),
+      col("PRIMARY_EMAIL", "VARCHAR", "Primary contact email", { pii: true }),
+      col("SEGMENT", "VARCHAR", "Account segment: SMB, MID, ENTERPRISE")] },
   { id: 9203, name: "INVOICES", domain: "Commerce", owner: "maya.chen", steward: "dev.patel", db: "snowflake_prod / SALES / INVOICES", rows: "16.9M", size: "2.4 GB",
     description: "Customer invoices. One row per invoice, linked to the order it bills.", cols: [
       col("INVOICE_ID", "VARCHAR", "Invoice number, e.g. INV-2026-0042", { pk: true }),
@@ -163,7 +169,11 @@ function orderToCash() {
       { id: "o2c_k_iamt", classId: INV, prop: "Amount due", kind: "range", value: "0..", severity: "violation", desc: "" }],
     mappings: [...r1.mappings, M.table("o2c", INV, "INVOICES", ["INVOICE_ID"]), M.table("o2c", CANC, "ORDERS", ["ORDER_ID"]),
       M.field("o2c", INV, "o2c_p_iid", "INVOICES", "INVOICE_ID"), M.field("o2c", INV, "o2c_p_idate", "INVOICES", "INVOICE_DATE"), M.field("o2c", INV, "o2c_p_iamt", "INVOICES", "AMOUNT_DUE"),
-      M.rel("o2c", INV, "o2c_r_invfor", "INVOICES", "ORDER_ID")],
+      M.rel("o2c", INV, "o2c_r_invfor", "INVOICES", "ORDER_ID"),
+      // A class can be realised by several tables: customers also live in the CRM.
+      M.table("o2c", CUST, "CRM_ACCOUNTS", ["ACCOUNT_ID"]),
+      M.field("o2c", CUST, "o2c_p_cid", "CRM_ACCOUNTS", "ACCOUNT_ID"), M.field("o2c", CUST, "o2c_p_cname", "CRM_ACCOUNTS", "ACCOUNT_NAME"),
+      M.field("o2c", CUST, "o2c_p_cemail", "CRM_ACCOUNTS", "PRIMARY_EMAIL")],
     tests: [...r1.tests,
       { id: "o2c_t_inv", question: "Which field links an invoice to its order?", relId: "o2c_r_invfor", expect: "INVOICES.ORDER_ID", approvedBy: "maya.chen" }],
   });
