@@ -46240,20 +46240,26 @@ const OntRelDrawer = ({o, rel, onClose, onToast, apply}) => {
   // table of the source class: the column there (ORDERS.BUYER_ID) and the table and
   // key of the target class it points at (CUSTOMERS.CUSTOMER_ID).
   const curLinks = MAP.mappingsOf(o).filter(m=>m.kind==="relfield" && m.relId===d.id);
-  const [links, setLinks] = useState(()=>Object.fromEntries(curLinks.map(m=>[m.target.table, {id:m.id, column:m.target.column||"", toTable:m.target.toTable||"", toColumn:m.target.toColumn||""}])));
   const tablesOf = (cid) => cid ? MAP.sourcesOf(o, cid).map(m=>MAP.sourceTable(m, mapCtx())).filter(Boolean) : [];
   const keyOf = (cid, t) => { const m = MAP.sourcesOf(o, cid).find(x=>MAP.sourceTable(x, mapCtx())===t);
     return (m && (m.target.keys||[])[0]) || ((SCHEMA[t]||[]).find(c=>c.pk)||{}).name || ""; };
-  const fromTables = [...new Set([...tablesOf(d.from), ...Object.keys(links).filter(t=>links[t].column)])];
+  const newLink = (cid) => ({lid:ONT.uid("l"), table:tablesOf(cid).length===1?tablesOf(cid)[0]:"", column:"", toTable:"", toColumn:""});
+  // A list of links: pick one of the source class's tables, its column, then the
+  // target class's table and key. Add one link per table that carries it.
+  const [links, setLinks] = useState(()=>curLinks.length
+    ? curLinks.map(m=>({lid:m.id, id:m.id, table:m.target.table||"", column:m.target.column||"", toTable:m.target.toTable||"", toColumn:m.target.toColumn||""}))
+    : [newLink(d.from)]);
+  const fromTables = tablesOf(d.from);
   const toTables = tablesOf(d.to);
-  const setLink = (t, patch) => setLinks(p=>({...p, [t]:{...(p[t]||{}), ...patch}}));
+  const setLink = (lid, patch) => setLinks(p=>p.map(l=>l.lid===lid?{...l, ...patch}:l));
+  const linkedTables = [...new Set(links.filter(l=>l.table && l.column).map(l=>l.table))];
   const iri = rel && rel.iri ? rel.iri : (o.namespace ? `${o.namespace}${ONT.propSlug(d.name||"…")}` : "Assigned on save");
   const save = () => {
     if(!d.from||!d.to||!d.name.trim()){ onToast&&onToast("Pick both classes and name the relationship","error"); return; }
     const r = {...d, name:d.name.trim().toLowerCase(), synonyms:syn.split(",").map(s=>s.trim()).filter(Boolean), chain:(d.chain||[]).filter(Boolean).length===2?d.chain:[]};
-    const rf = fromTables.filter(t=>links[t] && links[t].column).map(t=>{ const l = links[t]; const toT = l.toTable || (toTables.length===1 ? toTables[0] : "");
+    const rf = links.filter(l=>l.table && l.column).map(l=>{ const toT = l.toTable || (toTables.length===1 ? toTables[0] : "");
       return {id:l.id||ONT.uid("map"), kind:"relfield", classId:r.from, relId:r.id,
-        target:{table:t, column:l.column, ...(toT ? {toTable:toT, toColumn:l.toColumn||keyOf(r.to, toT)} : {})}, status:"approved", by:me, at:new Date().toISOString(), prov:{by:"human"}}; });
+        target:{table:l.table, column:l.column, ...(toT ? {toTable:toT, toColumn:l.toColumn||keyOf(r.to, toT)} : {})}, status:"approved", by:me, at:new Date().toISOString(), prov:{by:"human"}}; });
     ap(x=>({...x, rels: isNew ? [...x.rels, r] : x.rels.map(y=>y.id===r.id?r:y),
       mappings:[...MAP.mappingsOf(x).filter(m=>!(m.kind==="relfield" && m.relId===r.id)), ...rf]}));
     onToast&&onToast("Relationship saved","success"); onClose();
@@ -46264,7 +46270,7 @@ const OntRelDrawer = ({o, rel, onClose, onToast, apply}) => {
       {!isNew && <span style={{flex:1}}><Btn ghost onClick={()=>{ ap(x=>({...x, rels:x.rels.filter(y=>y.id!==d.id), mappings:MAP.mappingsOf(x).filter(m=>!((m.kind==="join"||m.kind==="relfield") && m.relId===d.id))})); onToast&&onToast("Relationship removed","success"); onClose(); }}>Remove</Btn></span>}
       <Btn ghost onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={save}>{isNew?"Add relationship":"Save"}</Btn></>}>
       <div style={{display:"flex",gap:10,alignItems:"flex-end"}}>
-        <div style={{flex:1}}><OntField label="Source class"><SLSelect value={d.from} onChange={e=>{ setD({...d,from:e.target.value}); setLinks({}); }} placeholder="Select a class" options={opts}/></OntField></div>
+        <div style={{flex:1}}><OntField label="Source class"><SLSelect value={d.from} onChange={e=>{ const v = e.target.value; setD({...d,from:v}); setLinks([newLink(v)]); }} placeholder="Select a class" options={opts}/></OntField></div>
         <div style={{flex:1}}><OntField label="Relationship name"><Input2 value={d.name} onChange={e=>setD({...d,name:e.target.value, inverse:d.inverse||OAI.INVERSES[e.target.value.trim().toLowerCase()]||""})} placeholder="e.g. placed by"/></OntField></div>
         <div style={{flex:1}}><OntField label="Target class"><SLSelect value={d.to} onChange={e=>setD({...d,to:e.target.value})} placeholder="Select a class" options={opts}/></OntField></div>
       </div>
@@ -46289,24 +46295,31 @@ const OntRelDrawer = ({o, rel, onClose, onToast, apply}) => {
             onChange={e=>setD({...d, characteristics:e.target.checked?[...(d.characteristics||[]),k]:(d.characteristics||[]).filter(x=>x!==k)})}/>{l}</label>))}</div>
       </OntField>
       <label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,color:T.textSub,marginBottom:4}}><input type="checkbox" checked={!!d.deprecated} onChange={e=>setD({...d,deprecated:e.target.checked})}/> Deprecated</label>
-      <Head>Linked in the data · {fromTables.filter(t=>links[t]&&links[t].column).length} of {fromTables.length} table{fromTables.length===1?"":"s"}</Head>
+      <Head>Linked in the data · {linkedTables.filter(t=>fromTables.includes(t)).length} of {fromTables.length} table{fromTables.length===1?"":"s"}</Head>
       {!d.from ? <div style={{fontSize:11.5,color:T.textMuted}}>Select the source class first</div>
         : !fromTables.length ? <div style={{fontSize:11.5,color:T.textMuted}}>{(ontClass(o,d.from)||{}).name} has no tables yet</div>
-        : <div style={{background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:9,overflow:"hidden"}}>
-          <div style={{display:"grid",gridTemplateColumns:"1fr 1.1fr 20px 1fr 1fr",gap:8,padding:"7px 12px",background:T.bgElevated,borderBottom:`1px solid ${T.border}`}}>
-            {[`${(ontClass(o,d.from)||{}).name||"Source"} table`,"Column","",`${(ontClass(o,d.to)||{}).name||"Target"} table`,"Key"].map((h,i)=><span key={i} style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:".04em"}}>{h}</span>)}
+        : <>
+        <div style={{background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:9,overflow:"hidden",marginBottom:8}}>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1.1fr 16px 1fr 1fr 22px",gap:8,padding:"7px 12px",background:T.bgElevated,borderBottom:`1px solid ${T.border}`}}>
+            {[`${(ontClass(o,d.from)||{}).name||"Source"} table`,"Column","",`${(ontClass(o,d.to)||{}).name||"Target"} table`,"Key",""].map((h,i)=><span key={i} style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:".04em"}}>{h}</span>)}
           </div>
-          {fromTables.map((t,i)=>{ const l = links[t]||{}; const cols = SCHEMA[t]||[];
+          {links.length===0 && <div style={{padding:"10px 12px",fontSize:11.5,color:T.textMuted}}>Not linked</div>}
+          {links.map((l,i)=>{ const cols = l.table ? (SCHEMA[l.table]||[]) : [];
             const toT = l.toTable || (toTables.length===1 ? toTables[0] : ""); const toCols = toT ? (SCHEMA[toT]||[]) : [];
             return (
-            <div key={t} style={{display:"grid",gridTemplateColumns:"1fr 1.1fr 20px 1fr 1fr",gap:8,padding:"7px 12px",alignItems:"center",borderBottom:i<fromTables.length-1?`1px solid ${T.border}`:"none"}}>
-              <span style={{fontSize:11.5,fontWeight:600,color:T.text,fontFamily:"ui-monospace,monospace",overflow:"hidden",textOverflow:"ellipsis"}}>{t}</span>
-              <SLSelect value={l.column||""} onChange={e=>setLink(t,{column:e.target.value})} options={[{v:"",l:"Not linked"}, ...cols.map(c=>({v:c.name,l:`${c.name} · ${c.type}`})), ...(l.column && !cols.some(c=>c.name===l.column)?[{v:l.column,l:`${l.column} · not in catalog`}]:[])]}/>
+            <div key={l.lid} style={{display:"grid",gridTemplateColumns:"1fr 1.1fr 16px 1fr 1fr 22px",gap:8,padding:"7px 12px",alignItems:"center",borderBottom:i<links.length-1?`1px solid ${T.border}`:"none"}}>
+              <SLSelect value={l.table} onChange={e=>setLink(l.lid,{table:e.target.value, column:""})} placeholder="Select a table"
+                options={[...new Set([...fromTables, ...(l.table?[l.table]:[])])].map(t=>({v:t,l:t}))}/>
+              <SLSelect value={l.column} onChange={e=>setLink(l.lid,{column:e.target.value})} placeholder={l.table?"Select a column":"Select a table first"}
+                options={[...cols.map(c=>({v:c.name,l:`${c.name} · ${c.type}`})), ...(l.column && !cols.some(c=>c.name===l.column)?[{v:l.column,l:`${l.column} · not in catalog`}]:[])]}/>
               <span style={{color:T.textMuted,textAlign:"center"}}>→</span>
-              <SLSelect value={toT} onChange={e=>setLink(t,{toTable:e.target.value, toColumn:""})} placeholder={d.to?(toTables.length?"Select a table":"No tables"):"Select the target class"} options={toTables.map(x=>({v:x,l:x}))}/>
-              <SLSelect value={l.toColumn || (toT ? keyOf(d.to, toT) : "")} onChange={e=>setLink(t,{toColumn:e.target.value})} placeholder="—" options={toCols.map(c=>({v:c.name,l:c.name}))}/>
+              <SLSelect value={toT} onChange={e=>setLink(l.lid,{toTable:e.target.value, toColumn:""})} placeholder={d.to?(toTables.length?"Select a table":"No tables"):"Select the target class"} options={toTables.map(x=>({v:x,l:x}))}/>
+              <SLSelect value={l.toColumn || (toT ? keyOf(d.to, toT) : "")} onChange={e=>setLink(l.lid,{toColumn:e.target.value})} placeholder="—" options={toCols.map(c=>({v:c.name,l:c.name}))}/>
+              <button onClick={()=>setLinks(p=>p.filter(x=>x.lid!==l.lid))} title="Remove link" style={{background:"transparent",border:"none",color:T.textMuted,cursor:"pointer",display:"flex"}}>{Ic.x(12)}</button>
             </div>); })}
-        </div>}
+        </div>
+        <Btn small icon={Ic.plus(10)} onClick={()=>setLinks(p=>[...p, {...newLink(d.from), table:fromTables.find(t=>!p.some(x=>x.table===t))||""}])}>Add link</Btn>
+        </>}
     </OntDrawerShell>
   );
 };
