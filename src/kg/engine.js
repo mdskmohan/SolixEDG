@@ -17,7 +17,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const NODE_TYPES = {
-  asset:   { l: "Table",           c: "#2563eb" },
+  asset:   { l: "Data asset",      c: "#2563eb" },   // shown as its own type: Table, View, Dashboard…
   column:  { l: "Column",          c: "#64748b" },
   term:    { l: "Glossary term",   c: "#0d9488" },
   tag:     { l: "Classification",  c: "#e11d48" },
@@ -183,7 +183,9 @@ export function buildMetadataGraph(input, opts = {}) {
     if (m.model) edge(nid.metric(m.id), nid.model(m.model), "uses");
     const t = entTable.get(m.entity); ensureTable(t);
     const cols = m.type === "ratio" ? [m.numerator && m.numerator.col, m.denominator && m.denominator.col] : [m.col];
-    cols.filter(Boolean).forEach((c) => { const cid = nid.column(t, c); if (nodes.has(cid)) edge(nid.metric(m.id), cid, "computed_from"); else if (t) edge(nid.metric(m.id), nid.asset(t), "computed_from"); });
+    cols.filter(Boolean).forEach((c) => { const cid = nid.column(t, c); if (nodes.has(cid)) edge(nid.metric(m.id), cid, "computed_from"); });
+    // and from the table itself, so a table's graph shows every metric computed on it
+    if (t) edge(nid.metric(m.id), nid.asset(t), "computed_from", { label: cols.filter(Boolean).join(", ") || undefined });
     if (m.termId && nodes.has(nid.term(m.termId))) edge(nid.metric(m.id), nid.term(m.termId), "described_by");
   });
   // ontologies: classes, hierarchy, relationships, and how they are realised
@@ -209,6 +211,12 @@ export function buildMetadataGraph(input, opts = {}) {
         edge(cid, col, "stored_in", { label: p ? p.name : m.target.column }); } }
       if (m.kind === "metric" && nodes.has(nid.metric(m.target.metricId))) edge(nid.metric(m.target.metricId), cid, "measures");
     });
+    // The ontology itself, from each table it maps: a table's graph shows its ontologies.
+    const byTable = new Map();
+    (o.mappings || []).filter((m) => m.kind === "dataset" || m.kind === "table").forEach((m) => {
+      const t = m.kind === "table" ? m.target.table : entTable.get(m.target.entityId); if (!t) return;
+      const c = (o.classes || []).find((x) => x.id === m.classId); byTable.set(t, [...(byTable.get(t) || []), c ? c.name : m.classId]); });
+    byTable.forEach((cls, t) => { const a = ensureTable(t); if (a) edge(nid.ontology(o.id), a, "realised_by", { label: [...new Set(cls)].join(", ") }); });
     // A semantic model realises every class one of its tables realises.
     (o.mappings || []).filter((m) => m.kind === "dataset" || m.kind === "table").forEach((m) => {
       const t = m.kind === "table" ? m.target.table : entTable.get(m.target.entityId);

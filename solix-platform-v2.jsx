@@ -46334,6 +46334,10 @@ const ONT_CONNECTIONS = [
 const ontPrefixOf = (name) => (String(name||"").toLowerCase().match(/[a-z0-9]+/g)||[]).map(w=>w[0]).join("").slice(0,6)
   || String(name||"").toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,6);
 
+// The prefix and namespace are generated from the name, never typed: unique, short,
+// starting with a letter.
+const ontAutoPrefix = (name, taken) => { let b = ontPrefixOf(name) || "ont"; if(!/^[a-z]/.test(b)) b = "o"+b; b = b.slice(0,8);
+  let p = b, n = 2; while((taken||[]).includes(p)) p = b+(n++); return p; };
 const OntNewDrawer = ({open, mode0, target, onClose, onCreated, onToast}) => {
   useOai();
   const [domains] = useDomains();
@@ -46370,14 +46374,14 @@ const OntNewDrawer = ({open, mode0, target, onClose, onCreated, onToast}) => {
     ...(blank ? [] : [{k:"source", l:"Source"}, {k:"elements", l:"Select elements"}]),
     {k:"review",  l:"Review"},
   ];
-  const prefix = d.prefixTouched ? d.prefix : ontPrefixOf(d.name);
-  const nsUri = d.ns || (prefix ? `https://ontology.jnj.com/${prefix}#` : "");
+  const prefix = ontAutoPrefix(d.name, into ? [] : ontLoad().ontologies.map(o=>o.prefix));
+  const nsUri = `https://ontology.jnj.com/${prefix}#`;
   const nameTaken = !into && ontLoad().ontologies.some(o=>o.name.trim().toLowerCase()===d.name.trim().toLowerCase());
   const prefixTaken = !into && ontLoad().ontologies.some(o=>o.prefix===prefix);
   const errs = {
     method: !method ? "Select a method" : null,
     details: into ? null : !d.name.trim() ? "Enter an ontology name" : nameTaken ? "An ontology with this name exists" : !d.domain ? "Select a data domain"
-      : !d.owner ? "Select an owner" : !/^[a-z][a-z0-9]{0,9}$/.test(prefix) ? "Prefix: 1–10 lowercase letters or digits, starting with a letter" : prefixTaken ? "Prefix is in use" : null,
+      : !d.owner ? "Select an owner" : null,
     source: blank ? null : method==="generate" ? (!mdlIds.length ? "Select at least one semantic model" : null)
       : method==="file" ? (!file ? "Upload a file" : null) : method==="connection" ? (!fetched ? "Fetch from the connection" : null)
       : method==="extract" ? (!docText.trim() ? "Upload or paste a document" : null) : null,
@@ -46526,13 +46530,6 @@ const OntNewDrawer = ({open, mode0, target, onClose, onCreated, onToast}) => {
                 <div style={{flex:1}}><OntField label={<Req>Owner</Req>}><SLSelect value={d.owner} onChange={e=>setD({...d,owner:e.target.value})} placeholder="Select an owner" options={people}/></OntField></div>
                 <div style={{flex:1}}><OntField label="Steward"><SLSelect value={d.steward} onChange={e=>setD({...d,steward:e.target.value})} placeholder="Same as owner" options={people}/></OntField></div>
               </div>
-              <div style={{marginTop:6,paddingTop:14,borderTop:`1px solid ${T.border}`}}>
-                <div style={{fontSize:11,fontWeight:700,color:T.textMuted,letterSpacing:".05em",textTransform:"uppercase",marginBottom:10}}>Namespace</div>
-                <div style={{display:"flex",gap:12}}>
-                  <div style={{width:150}}><OntField label={<Req>Prefix</Req>}><Input2 value={prefix} onChange={e=>setD({...d,prefix:e.target.value.toLowerCase(),prefixTouched:true,ns:""})} placeholder="com"/></OntField></div>
-                  <div style={{flex:1}}><OntField label="Namespace URI"><Input2 value={nsUri} onChange={e=>setD({...d,ns:e.target.value})} placeholder="https://ontology.jnj.com/com#"/></OntField></div>
-                </div>
-              </div>
             </div>}
 
             {sec==="source" && <div style={{maxWidth:720}}>
@@ -46603,7 +46600,7 @@ const OntNewDrawer = ({open, mode0, target, onClose, onCreated, onToast}) => {
             {sec==="review" && <div style={{maxWidth:640}}>
               <KV rows={[...(manual ? [] : [["Method", M?M.l:"—"]]),
                 ...(into ? [["Target ontology", into.name]] : [["Ontology name", d.name||"—"], ["Description", d.desc||"—"], ["Data domain", ((domains.find(x=>x.name===d.domain)||{}).displayName)||d.domain||"—"],
-                  ["Owner", d.owner||"—"], ["Steward", d.steward||d.owner||"—"], ["Namespace", prefix?`${prefix}: ${nsUri}`:"—"]]),
+                  ["Owner", d.owner||"—"], ["Steward", d.steward||d.owner||"—"]]),
                 ...(blank ? [] : [["Source", method==="generate" ? _slState.models.filter(m=>mdlIds.includes(m.id)).map(m=>m.name).join(", ") : method==="file" ? (file?file.name:"—") : method==="connection" ? (fetched?`${(ONT_CONNECTIONS.find(c=>c.v===conn)||{}).l} · ${fetched.project}`:"—") : (docName||"Pasted text")],
                   ["Classes", res&&!res.error?`${selCount(res.classes)} of ${res.classes.length}`:"—"], ["Relationships", res&&!res.error?`${selCount(res.rels)} of ${res.rels.length}`:"—"],
                   ...(res&&!res.error&&res.constraints.length?[["Constraints", `${selCount(res.constraints)} of ${res.constraints.length}`]]:[]),
@@ -46989,7 +46986,7 @@ const OntSidebar = ({o, cov}) => {
         {[["Data domain",o.domain],["Classes",String(o.classes.length)],["Relationships",String(o.rels.length)],["Data rules",String(o.constraints.length)],
           ["Classes with data",`${cov.classes.mapped} / ${cov.classes.total}`],
           ["Glossary terms",String(o.classes.filter(c=>c.termId).length)],["Created",o.created||"—"],["Published",latest?`v${latest.n} · ${latest.at.slice(0,10)}`:"Never"],
-          ["Prefix",o.prefix],["Imports",String((o.imports||[]).length)],["License",(ONT_LICENSES.find(x=>x.v===(o.license||""))||{l:o.license||"—"}).l],
+          ["Imports",String((o.imports||[]).length)],["License",(ONT_LICENSES.find(x=>x.v===(o.license||""))||{l:o.license||"—"}).l],
           ["Values",String((o.individuals||[]).length)],["Store",ONT_STORE]].map(([k,v])=>(
           <div key={k} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,marginBottom:7}}>
             <span style={{fontSize:12,color:T.textMuted}}>{k}</span>
@@ -47055,7 +47052,6 @@ const OntDetailsDrawer = ({o, onClose, onToast}) => {
         <div style={{flex:1}}><OntField label={<Req>Owner</Req>}><SLSelect value={d.owner} onChange={e=>setD({...d,owner:e.target.value})} placeholder="Select an owner" options={people}/></OntField></div>
         <div style={{flex:1}}><OntField label="Steward"><SLSelect value={d.steward} onChange={e=>setD({...d,steward:e.target.value})} placeholder="Same as owner" options={people}/></OntField></div>
       </div>
-      <OntField label="Namespace"><div style={{fontSize:12,color:T.textSub,fontFamily:"ui-monospace,monospace",padding:"8px 10px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8}}>{o.prefix}: {o.namespace}</div></OntField>
     </OntDrawerShell>
   );
 };
@@ -47086,13 +47082,13 @@ const OntEditorWizard = ({o, onClose, onSaved, onToast, onAsset}) => {
   const [q, setQ] = useState("");
   useEffect(()=>{ setPicked({}); setQ(""); },[sec]);
 
-  const prefix = d.prefixTouched ? d.prefix : ontPrefixOf(d.name);
-  const nsUri = d.ns || (prefix ? `https://ontology.jnj.com/${prefix}#` : "");
+  const prefix = isEdit ? o.prefix : ontAutoPrefix(d.name, ontLoad().ontologies.map(x=>x.prefix));
+  const nsUri = isEdit ? o.namespace : `https://ontology.jnj.com/${prefix}#`;
   const others = ontLoad().ontologies.filter(x=>!isEdit || x.id!==o.id);
   const nameTaken = others.some(x=>x.name.trim().toLowerCase()===d.name.trim().toLowerCase());
   const prefixTaken = !isEdit && others.some(x=>x.prefix===prefix);
   const err = !d.name.trim() ? "Enter an ontology name" : nameTaken ? "An ontology with this name exists" : !d.domain ? "Select a data domain"
-    : !d.owner ? "Select an owner" : !isEdit && !/^[a-z][a-z0-9]{0,9}$/.test(prefix) ? "Prefix: 1–10 lowercase letters or digits, starting with a letter" : prefixTaken ? "Prefix is in use" : null;
+    : !d.owner ? "Select an owner" : null;
   const SECTIONS = [{k:"details",l:"Details"},{k:"classes",l:`Classes · ${draft.classes.length}`},{k:"rels",l:`Relationships · ${draft.rels.length}`},
     {k:"values",l:`Values · ${draft.individuals.length}`},{k:"constraints",l:`Data rules · ${draft.constraints.length}`},{k:"review",l:"Review"}];
   const order = SECTIONS.map(s=>s.k), idx = order.indexOf(sec);
@@ -47185,14 +47181,6 @@ const OntEditorWizard = ({o, onClose, onSaved, onToast, onAsset}) => {
                   options={[...ONT_IMPORT_OPTIONS, ...ontLoad().ontologies.filter(x=>!isEdit||x.id!==o.id).map(x=>({v:String(x.namespace||"").replace(/[#/]$/,""), l:`${x.name} · EDG`}))]}/></OntField></div>
                 <div style={{flex:1}}><OntField label="License"><SLSelect value={d.license} onChange={e=>setD({...d,license:e.target.value})} options={ONT_LICENSES}/></OntField></div>
               </div>
-              <div style={{marginTop:6,paddingTop:14,borderTop:`1px solid ${T.border}`}}>
-                <div style={{fontSize:11,fontWeight:700,color:T.textMuted,letterSpacing:".05em",textTransform:"uppercase",marginBottom:10}}>Namespace</div>
-                {isEdit ? <div style={{fontSize:12,color:T.textSub,fontFamily:"ui-monospace,monospace",padding:"8px 10px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8}}>{o.prefix}: {o.namespace}</div> :
-                <div style={{display:"flex",gap:12}}>
-                  <div style={{width:150}}><OntField label={<Req>Prefix</Req>}><Input2 value={prefix} onChange={e=>setD({...d,prefix:e.target.value.toLowerCase(),prefixTouched:true,ns:""})} placeholder="com"/></OntField></div>
-                  <div style={{flex:1}}><OntField label="Namespace URI"><Input2 value={nsUri} onChange={e=>setD({...d,ns:e.target.value})} placeholder="https://ontology.jnj.com/com#"/></OntField></div>
-                </div>}
-              </div>
             </div>}
 
             {sec==="classes" && <>
@@ -47237,7 +47225,7 @@ const OntEditorWizard = ({o, onClose, onSaved, onToast, onAsset}) => {
 
             {sec==="review" && <div style={{maxWidth:680}}>
               <KV rows={[["Ontology name", d.name||"—"], ["Description", d.desc||"—"], ["Data domain", ((domains.find(x=>x.name===d.domain)||{}).displayName)||d.domain||"—"],
-                ["Owner", d.owner||"—"], ["Steward", d.steward||d.owner||"—"], ["Namespace", isEdit?`${o.prefix}: ${o.namespace}`:(prefix?`${prefix}: ${nsUri}`:"—")],
+                ["Owner", d.owner||"—"], ["Steward", d.steward||d.owner||"—"],
                 ["Imports", d.imports.length?d.imports.join(", "):"—"], ["License", (ONT_LICENSES.find(x=>x.v===d.license)||{l:d.license||"—"}).l],
                 ["Classes", String(draft.classes.length)], ["Relationships", String(draft.rels.length)], ["Values", String(draft.individuals.length)], ["Data rules", String(draft.constraints.length)],
                 ["Classes with a data source", `${draft.classes.filter(c=>MAP.sourcesOf(draft,c.id).length).length} of ${draft.classes.length}`],
@@ -47428,8 +47416,10 @@ const KgRunChip = ({s}) => { const c = KG_RUN[s]||"#64748b";
   return <span style={{fontSize:10.5,fontWeight:700,padding:"1px 7px",borderRadius:4,background:c+"12",color:c,border:`1px solid ${c}38`,whiteSpace:"nowrap"}}>{s}</span>; };
 const KG_STEP = {ok:["✓","#16a34a"], warning:["!","#d97706"], failed:["✕","#e11d48"], skipped:["–","#94a3b8"], pending:["·","#94a3b8"]};
 const KgKindChip = ({g}) => <span style={{fontSize:10.5,fontWeight:600,padding:"1px 7px",borderRadius:4,background:T.bgElevated,color:T.textMuted,border:`1px solid ${T.border}`,whiteSpace:"nowrap"}}>{g.kind==="metadata"?"Metadata graph":"Ontology graph"}</span>;
-const KgTypeChip = ({type}) => { const t = KG.NODE_TYPES[type]||{l:type,c:T.textMuted};
-  return <span style={{fontSize:10,fontWeight:700,padding:"1px 7px",borderRadius:4,background:t.c+"14",color:t.c,border:`1px solid ${t.c}38`,whiteSpace:"nowrap"}}>{t.l}</span>; };
+// A data asset is named by its own type (Table, View, Dashboard…), not a generic word.
+const kgTypeLabel = (n, t) => (n && n.type==="asset" && n.assetType) || t.l;
+const KgTypeChip = ({type, node}) => { const t = KG.NODE_TYPES[type]||{l:type,c:T.textMuted};
+  return <span style={{fontSize:10,fontWeight:700,padding:"1px 7px",borderRadius:4,background:t.c+"14",color:t.c,border:`1px solid ${t.c}38`,whiteSpace:"nowrap"}}>{kgTypeLabel(node, t)}</span>; };
 const KG_SEV = {error:"#e11d48", warning:"#d97706", info:"#64748b"};
 const KgSevChip = ({s}) => <span style={{fontSize:10.5,fontWeight:700,padding:"1px 7px",borderRadius:4,background:KG_SEV[s]+"12",color:KG_SEV[s],border:`1px solid ${KG_SEV[s]}38`}}>{KGOPS.SEVERITY[s]}</span>;
 
@@ -47460,7 +47450,8 @@ const KgCanvas = ({graph, focus, onFocus, height=520}) => {
     [...groups.values()].sort((a,b)=>a.k.localeCompare(b.k)).forEach(g=>{
       g.items.slice(0,5).forEach(({n,e})=>{ shown.push(n); edgesOut.push(e); });
       if(g.items.length>5){ const id = `more:${g.k}`; const t = KG.NODE_TYPES[g.type]||{l:g.type};
-        shown.push({id, type:g.type, label:`+${g.items.length-5} more ${t.l.toLowerCase()}${g.items.length-5===1?"":/(s|ss)$/.test(t.l)?"es":"s"}`, more:true});
+        const tl = g.type==="asset" && g.items.every(x=>x.n.assetType && x.n.assetType===g.items[0].n.assetType) ? g.items[0].n.assetType : t.l;
+        shown.push({id, type:g.type, label:`+${g.items.length-5} more ${tl.toLowerCase()}${g.items.length-5===1?"":/(s|ss)$/.test(tl)?"es":"s"}`, more:true});
         edgesOut.push({...g.e, id:`e_${id}`, from:g.e.from===focus?focus:id, to:g.e.from===focus?id:focus}); }
     });
     return {focusNode:byId.get(focus), others:shown, edges:edgesOut};
@@ -47476,7 +47467,7 @@ const KgCanvas = ({graph, focus, onFocus, height=520}) => {
       const t = KG.NODE_TYPES[n.type]||{c:"#64748b",l:n.type};
       const pos = n.id===focus ? {x:-85,y:0} : posOf(n);
       return {id:n.id, position:pos, data:{label:<div style={{textAlign:"left"}}>
-          <div style={{fontSize:8.5,fontWeight:700,color:t.c,textTransform:"uppercase",letterSpacing:".05em"}}>{n.more?"More":t.l}</div>
+          <div style={{fontSize:8.5,fontWeight:700,color:t.c,textTransform:"uppercase",letterSpacing:".05em"}}>{n.more?"More":kgTypeLabel(n, t)}</div>
           <div style={{fontSize:11,fontWeight:600,color:n.more?"#64748b":"#0f172a",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{n.label}</div></div>},
         style:{width:170,padding:"7px 10px",borderRadius:8,background:n.id===focus?"rgba(99,102,241,.06)":n.more?"#f1f5f9":"#fff",
           border:`1.5px ${n.more?"dashed":"solid"} ${n.id===focus?"#6366f1":t.c+"66"}`,boxShadow:"0 1px 3px rgba(15,23,42,.06)"},
@@ -48184,7 +48175,7 @@ const KgObjectTab = ({ids, name, onAsset}) => {
   return (
     <div>
       <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
-        {fNode && <><KgTypeChip type={fNode.type}/><span style={{fontSize:13,fontWeight:700,color:T.text}}>{fNode.label}</span></>}
+        {fNode && <><KgTypeChip type={fNode.type} node={fNode}/><span style={{fontSize:13,fontWeight:700,color:T.text}}>{fNode.label}</span></>}
         {asset && onAsset && <button onClick={()=>onAsset(asset)} style={{fontSize:11,color:T.accent,background:"none",border:"none",cursor:"pointer",fontFamily:"inherit"}}>Open in catalog ↗</button>}
         {focus!==home && <button onClick={()=>setFocus(home)} style={{fontSize:11,color:T.accent,background:"none",border:"none",cursor:"pointer",fontFamily:"inherit"}}>Back to {name}</button>}
         <span style={{flex:1}}/>
@@ -48337,13 +48328,15 @@ const OntIndividualDrawer = ({o, ind, onClose, onToast, apply}) => {
 };
 
 // ── Configuration: the files, and a round-trip check ──
-const ONT_EXPORTS = [{f:"ontology.owl",l:"OWL · RDF/XML",mime:"application/rdf+xml"},{f:"ontology.ttl",l:"OWL · Turtle",mime:"text/turtle"},
-  {f:"shapes.ttl",l:"SHACL rules",mime:"text/turtle"},{f:"mappings.ttl",l:"Catalog bindings",mime:"text/turtle"},
-  {f:"ossie-ontology.yaml",l:"Ossie ontology",mime:"application/yaml"},{f:"ossie-mapping.yaml",l:"Ossie mapping",mime:"application/yaml"}];
+// Two views of the same ontology: the OWL file and the Apache Ossie file.
+const ONT_EXPORTS = [{f:"ontology.owl",l:"OWL / RDF",mime:"application/rdf+xml"},{f:"ossie.yaml",l:"Ossie",mime:"application/yaml"}];
 const OntConfigTab = ({o}) => {
   const [file, setFile] = useState("ontology.owl");
   const [rt, setRt] = useState(null);
-  const files = OMD.exportFiles(o, ontMdCtx());
+  const all = OMD.exportFiles(o, ontMdCtx());
+  const files = {"ontology.owl": all["ontology.owl"], "ossie.yaml": `${all["ossie-ontology.yaml"]}
+---
+${all["ossie-mapping.yaml"]}`};
   const cur = ONT_EXPORTS.find(x=>x.f===file);
   const dl = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([files[file]],{type:cur.mime})); a.download = `${o.prefix}-${file}`; a.click(); };
   return (<>
@@ -48494,7 +48487,6 @@ const OntologyView = ({onToast, onNav, onAsset}) => {
     {key:"individuals",label:`Values · ${(o.individuals||[]).length}`},
     {key:"validation",label:(()=>{ const r = OMD.validateMetadata(o, ontMdCtx()), f = OMD.runTests(o, ontMdCtx()).filter(t=>!t.pass).length; const n = r.violations + f; return n ? `Validation · ${n}` : "Validation"; })()},
     ...(ONT_AI_UI && _oai.settings.enabled?[{key:"ai",label:"AI suggestions"}]:[]),
-    {key:"kg",label:"Knowledge Graph"},
     {key:"source",label:"Configuration"}];
   const nm = (id) => (ontClass(o,id)||{}).name||"—";
   const doReview = () => { const at = new Date().toISOString(), note = reviewNote.trim();
@@ -48648,7 +48640,6 @@ const OntologyView = ({onToast, onNav, onAsset}) => {
               (()=>{ const m = ontRelField(o, r.id); return m && m.target.column ? <OntMono>{m.target.table}.{m.target.column}</OntMono> : m ? <span style={{color:T.rose}}>{m.target.table} · no field</span> : <span style={{color:T.amber}}>Not mapped</span>; })()]}))}/>}
         </>}
         {tab==="ai" && <OntAiTab o={o} onToast={onToast} onOpenClass={(id)=>setClassEdit(ontClass(o,id))}/>}
-        {tab==="kg" && <KgObjectTab ids={[`ontology:${o.id}`]} name={o.name} onAsset={onAsset}/>}
         {tab==="validation" && <OntValidationTab o={o} me={me} onToast={onToast} onRule={k=>setConEdit(k)} onOpenMapping={(r)=>{ const rr = o.rels.find(x=>ontNodeLabel(o, r.focusNode).endsWith(`${nm(x.from)} ${x.name}`) || x.iri===r.focusNode); if(rr) setRelEdit(rr); }}/>}
         {tab==="individuals" && <>
           <div style={{display:"flex",gap:8,marginBottom:12,alignItems:"center"}}>
@@ -53087,7 +53078,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
     const sync = mdl.sync || {enabled:false, targets:mdl.targets||[], frequency:"daily", onDrift:"notify"};
     const TABS = [{k:"overview",l:"Overview"},{k:"erd",l:"Relationships"},
                   {k:"definitions",l:`Definitions · ${mDims.length+mFacts.length+mMetrics.length}`},
-                  {k:"ontology",l:"Ontology"},{k:"kg",l:"Knowledge Graph"},
+                  {k:"ontology",l:"Ontology"},
                   {k:"config",l:"Configuration"}];
     // A validation issue opens the place it is fixed.
     const goToIssue = (i) => {
@@ -53234,7 +53225,6 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
 
           <div style={{flex:1,overflowY:"auto",padding:"0 28px 28px",display:tab==="overview"?"none":"block"}}>
 
-            {tab==="kg" && <KgObjectTab ids={[`model:${mdl.id}`]} name={mdl.name}/>}
             {tab==="ontology" && <SLOntologyTab mdl={mdl} ents={mEnts} rels={mRels} mets={mMetrics} onNav={onNav}/>}
             {tab==="erd" && <>
               <SH title="Relationships"
