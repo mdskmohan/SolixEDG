@@ -46351,7 +46351,6 @@ const OntConstraintDrawer = ({o, con, onClose, onToast, apply}) => {
       </div>
       <div style={{display:"flex",gap:10}}>
         <div style={{flex:1}}><OntField label="Rule type"><SLSelect value={d.kind} onChange={e=>setD({...d,kind:e.target.value})} options={Object.entries(ONT.CONSTRAINT_KINDS).map(([v,l])=>({v,l}))}/></OntField></div>
-        <div style={{flex:1}}><OntField label="Severity"><SLSelect value={d.severity} onChange={e=>setD({...d,severity:e.target.value})} options={[{v:"violation",l:"Violation"},{v:"warning",l:"Warning"}]}/></OntField></div>
       </div>
       {(d.kind==="range"||d.kind==="cardinality") ? (()=>{ const [lo, hi] = String(d.value||"").split("..");
           const set = (a, b) => setD({...d, value:`${a}..${b}`});
@@ -47271,12 +47270,10 @@ const OntEditorWizard = ({o, onClose, onSaved, onToast, onAsset}) => {
 
             {sec==="constraints" && <>
               {toolbar({addLabel:"Add constraint", onAdd:()=>setConEdit("new"), disabled:!draft.classes.length, bulkUi:<>
-                <div style={{width:150}}><SLSelect value="" placeholder="Set severity" onChange={e=>{ const v = e.target.value; if(!v) return; bulk(l=>apply(x=>({...x, constraints:x.constraints.map(k=>l.includes(k.id)?{...k,severity:v}:k)})), "Severity set"); }}
-                  options={[{v:"violation",l:"Violation"},{v:"warning",l:"Warning"}]}/></div>
                 <Btn small ghost onClick={()=>bulk(l=>apply(x=>({...x, constraints:x.constraints.filter(k=>!l.includes(k.id))})), "Constraints removed")}>Delete</Btn></>})}
               <OntTable empty={!draft.classes.length?"Add a class first":q?"No constraints match":"No constraints yet"} onRow={r=>setConEdit(r.k)}
-                cols={[{l:<AllCheck items={conRows.map(k=>k.id)}/>,w:"28px"},{l:"Class"},{l:"Property"},{l:"Constraint type"},{l:"Value",w:"1.3fr"},{l:"Severity",w:".7fr"}]}
-                rows={conRows.map(k=>({key:k.id, k, cells:[<Check id={k.id}/>, nm(k.classId), k.prop||"Entire class", ONT.CONSTRAINT_KINDS[k.kind], k.value||"—", k.severity==="warning"?"Warning":"Violation"]}))}/>
+                cols={[{l:<AllCheck items={conRows.map(k=>k.id)}/>,w:"28px"},{l:"Class"},{l:"Property"},{l:"Constraint type"},{l:"Value",w:"1.3fr"}]}
+                rows={conRows.map(k=>({key:k.id, k, cells:[<Check id={k.id}/>, nm(k.classId), k.prop||"Entire class", ONT.CONSTRAINT_KINDS[k.kind], k.value||"—"]}))}/>
             </>}
 
             {sec==="review" && <div style={{maxWidth:680}}>
@@ -48345,8 +48342,8 @@ const OntValidationTab = ({o, me, onRule, onOpenMapping, onToast}) => {
       {view==="tests" && <Btn variant="primary" icon={Ic.plus(10)} onClick={()=>setTestEdit("new")} disabled={!o.rels.length}>Add expected answer</Btn>}
     </div>
     {view==="rules" && <OntTable empty={q?"No rules match":"No data rules yet"} onRow={r=>onRule(r.k)}
-      cols={[{l:"Class"},{l:"Property"},{l:"Rule"},{l:"Value",w:"1.6fr"},{l:"Severity",w:".7fr"},{l:"Description",w:"1.8fr"}]}
-      rows={rules.map(k=>({key:k.id, k, cells:[nm(k.classId), k.prop||"—", ONT.CONSTRAINT_KINDS[k.kind], ontRuleValue(k), k.severity==="warning"?"Warning":"Violation", k.desc||"—"]}))}/>}
+      cols={[{l:"Class"},{l:"Property"},{l:"Rule"},{l:"Value",w:"1.6fr"},{l:"Description",w:"1.8fr"}]}
+      rows={rules.map(k=>({key:k.id, k, cells:[nm(k.classId), k.prop||"—", ONT.CONSTRAINT_KINDS[k.kind], ontRuleValue(k), k.desc||"—"]}))}/>}
     {view==="report" && <OntTable empty="✓ Conforms · no results" onRow={r=>onOpenMapping&&onOpenMapping(r.r)}
       cols={[{l:"Severity",w:".7fr"},{l:"Item",w:"1.6fr"},{l:"Issue",w:"2.4fr"}]}
       rows={rep.results.map((r,i)=>({key:i, r, cells:[<OntSevChip s={r.severity}/>, ontNodeLabel(o, r.focusNode), r.message]}))}/>}
