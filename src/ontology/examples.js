@@ -173,7 +173,10 @@ function orderToCash() {
       // A class can be realised by several tables: customers also live in the CRM.
       M.table("o2c", CUST, "CRM_ACCOUNTS", ["ACCOUNT_ID"]),
       M.field("o2c", CUST, "o2c_p_cid", "CRM_ACCOUNTS", "ACCOUNT_ID"), M.field("o2c", CUST, "o2c_p_cname", "CRM_ACCOUNTS", "ACCOUNT_NAME"),
-      M.field("o2c", CUST, "o2c_p_cemail", "CRM_ACCOUNTS", "PRIMARY_EMAIL")],
+      M.field("o2c", CUST, "o2c_p_cemail", "CRM_ACCOUNTS", "PRIMARY_EMAIL"),
+      // Orders also come from the warehouse table the semantic models are built on.
+      M.table("o2c", ORD, "orders", ["order_id"]),
+      M.field("o2c", ORD, "o2c_p_oid", "orders", "order_id"), M.field("o2c", ORD, "o2c_p_oamt", "orders", "amount")],
     tests: [...r1.tests,
       { id: "o2c_t_inv", question: "Which field links an invoice to its order?", relId: "o2c_r_invfor", expect: "INVOICES.ORDER_ID", approvedBy: "maya.chen" }],
   });
@@ -314,6 +317,10 @@ function productCatalog() {
       M.field("pc", PROD, "pc_p_launch", "PRODUCTS", "LAUNCH_DT"), M.field("pc", PROD, "pc_p_price", "PRODUCTS", "LIST_PRICE"),
       M.field("pc", CAT, "pc_p_catid", "PRODUCT_CATEGORIES", "CATEGORY_ID"), M.field("pc", CAT, "pc_p_catname", "PRODUCT_CATEGORIES", "CATEGORY_NAME"),
       M.field("pc", BRAND, "pc_p_brandid", "BRANDS", "BRAND_ID"), M.field("pc", BRAND, "pc_p_brandname", "BRANDS", "BRAND_NAME"),
+      // The warehouse copies Retail Sales 360 is built on are a second source of products and categories.
+      M.table("pc", PROD, "products", ["product_id"]), M.table("pc", CAT, "product_categories", ["category_id"]),
+      M.field("pc", PROD, "pc_p_sku", "products", "sku"), M.field("pc", PROD, "pc_p_name", "products", "product_name"), M.field("pc", PROD, "pc_p_price", "products", "list_price"),
+      M.field("pc", CAT, "pc_p_catid", "product_categories", "category_id"), M.field("pc", CAT, "pc_p_catname", "product_categories", "category_name"),
       M.rel("pc", PROD, "pc_r_cat", "PRODUCTS", "CATEGORY_ID"), M.rel("pc", CAT, "pc_r_sub", "PRODUCT_CATEGORIES", "PARENT_CATEGORY_ID"),
       M.rel("pc", PROD, "pc_r_brand", "PRODUCTS", "BRAND_ID"), M.rel("pc", PROD, "pc_r_life", "PRODUCTS", "LIFECYCLE_STATUS")],
     tests: [

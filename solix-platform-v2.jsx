@@ -3564,7 +3564,7 @@ const glLinkedRows = (term, slStore) => {
       return {key:`a${i}`, object:"Catalog", type:a.type||x.type||"Asset", name:a.name||a, where:x.db||x.connectionLabel||x.domain||"—"}; }),
     ...(slStore.metrics||[]).filter(m=>m.termId===term.id).map(m=>({key:m.id, object:"Semantic model", type:"Metric", name:m.name, where:(models.find(x=>x.id===m.model)||{}).name||"—"})),
     ...(slStore.dims||[]).filter(d=>d.termId===term.id).map(d=>({key:d.id, object:"Semantic model", type:"Dimension", name:d.name, where:inModels(d.entity)||"—"})),
-    ...(slStore.entities||[]).filter(e=>e.concept===term.id).map(e=>({key:e.id, object:"Semantic model", type:"Dataset", name:`${e.name} · ${e.table}`, where:inModels(e.id)||"—"})),
+    ...(slStore.entities||[]).filter(e=>e.concept===term.id).map(e=>({key:e.id, object:"Semantic model", type:"Table", name:`${e.name} · ${e.table}`, where:inModels(e.id)||"—"})),
     ...glClassesOf(term.id).map(({o,c})=>({key:`o_${o.id}_${c.id}`, object:"Ontology", type:"Class", name:c.name, where:o.name, ont:o})),
   ];
 };
@@ -44012,7 +44012,7 @@ const SL_FACTS = [
 // ═══════════════════════════════════════════════════════════════════════════
 // THE WORKED EXAMPLE — Retail Sales 360
 // ───────────────────────────────────────────────────────────────────────────
-// Three datasets and one join is enough to show the screen works. It is not
+// Three tables and one join is enough to show the screen works. It is not
 // enough to show why relationships are the part of a semantic model that has to
 // be governed. This one is deliberately complex, and every join in it is a
 // pattern someone has to be told about:
@@ -44021,7 +44021,7 @@ const SL_FACTS = [
 //                    reaches a line-grain measure through two hops
 //   a snowflake      Product → Product Category, kept as a second hop rather
 //                    than flattened, so a category rename happens once
-//   role-playing     Calendar Date joined TWICE from the same dataset, once as
+//   role-playing     Calendar Date joined TWICE from the same table, once as
 //                    the order date and once as the ship date
 //   a composite      Order Line → Inventory on (store_id, sku) — two column
 //                    pairs, because neither one identifies a row on its own
@@ -44151,7 +44151,7 @@ const RETAIL_ENTITIES = [
              dbt:"ref('dim_products')", powerbi:"Products", tableau:"Products"}},
   {id:"e_category", assetId:null, concept:"tc8", name:"Product Category", table:"product_categories", key:"category_id",
    domain:"Commerce", owner:"maya.chen", timeDims:[],
-   desc:"The merchandising hierarchy a product sits in. Kept as its own dataset rather than flattened onto Product, so renaming a category is one edit.",
+   desc:"The merchandising hierarchy a product sits in. Kept as its own table rather than flattened onto Product, so renaming a category is one edit.",
    evidence:"category_id · primary key · 412 rows",
    bindings:{snowflake:"SNOWFLAKE_PROD.RETAIL.PRODUCT_CATEGORIES", databricks:"main.retail.product_categories",
              dbt:"ref('dim_product_categories')", powerbi:"Categories", tableau:"Categories"}},
@@ -44163,7 +44163,7 @@ const RETAIL_ENTITIES = [
              dbt:"ref('dim_stores')", powerbi:"Stores", tableau:"Stores"}},
   {id:"e_date", assetId:null, concept:"tc10", name:"Calendar Date", table:"calendar_date", key:"date_day",
    domain:"Commerce", owner:"sarah.kim", timeDims:["date_day"],
-   desc:"One row per day, carrying the fiscal calendar. Joined more than once from the same dataset — a date dimension plays a different role each time.",
+   desc:"One row per day, carrying the fiscal calendar. Joined more than once from the same table — a date dimension plays a different role each time.",
    evidence:"date_day · primary key · 3,653 rows · no gaps",
    bindings:{snowflake:"SNOWFLAKE_PROD.RETAIL.CALENDAR_DATE", databricks:"main.retail.calendar_date",
              dbt:"ref('dim_date')", powerbi:"Date", tableau:"Calendar"}},
@@ -44187,7 +44187,7 @@ const RETAIL_ENTITIES = [
              dbt:"ref('dim_promotions')", powerbi:"Promotions", tableau:"Promotions"}},
   {id:"e_ordpromo", assetId:null, name:"Order Promotion", table:"order_promotions", keys:["order_id","promo_id"],
    domain:"Commerce", owner:"maya.chen", timeDims:[],
-   desc:"The bridge. An order can carry several promotions and a promotion runs across many orders — this dataset is how that many-to-many is expressed as two ordinary joins.",
+   desc:"The bridge. An order can carry several promotions and a promotion runs across many orders — this table is how that many-to-many is expressed as two ordinary joins.",
    evidence:"order_id + promo_id · 100% distinct together · 1.3 promotions per promoted order",
    bindings:{snowflake:"SNOWFLAKE_PROD.RETAIL.ORDER_PROMOTIONS", databricks:"main.retail.order_promotions",
              dbt:"ref('fct_order_promotions')", powerbi:"Order Promotions", tableau:"—"}},
@@ -44230,7 +44230,7 @@ const RETAIL_RELS = [
 
 const RETAIL_DIMS = [
   {id:"rd_line_orddate", entity:"e_line", name:"Order Date", column:"order_date", type:"time", termId:null,
-   desc:"When the line was sold. One of two time columns on this dataset, which is why Calendar Date is joined twice."},
+   desc:"When the line was sold. One of two time columns on this table, which is why Calendar Date is joined twice."},
   {id:"rd_line_shipdate", entity:"e_line", name:"Ship Date", column:"ship_date", type:"time", termId:null,
    desc:"When the line left the warehouse. Null until it ships."},
   {id:"rd_line_sku", entity:"e_line", name:"SKU", column:"sku", type:"identifier", termId:null,
@@ -44250,7 +44250,7 @@ const RETAIL_DIMS = [
   {id:"rd_date_day", entity:"e_date", name:"Date", column:"date_day", type:"time", termId:null,
    desc:"The calendar day. Which date it means depends on which of the two joins a query came through."},
   {id:"rd_date_fq", entity:"e_date", name:"Fiscal Quarter", column:"fiscal_quarter", type:"categorical", termId:null,
-   desc:"The fiscal quarter, which is not the calendar quarter — the reason a date dataset exists at all."},
+   desc:"The fiscal quarter, which is not the calendar quarter — the reason a date table exists at all."},
   {id:"rd_date_hol", entity:"e_date", name:"Holiday", column:"is_holiday", type:"categorical", termId:null,
    desc:"Whether the day is a public holiday in the primary market."},
   {id:"rd_ship_carrier", entity:"e_ship", name:"Carrier", column:"carrier", type:"categorical", termId:null,
@@ -44326,7 +44326,7 @@ const RETAIL_METRICS = [
    numerator:{agg:"sum", col:"quantity", label:"units sold"},
    denominator:{agg:"sum", col:"quantity", label:"units sold plus units still on hand"},
    filters:[], dims:["category_name","region"],
-   definition:"The share of available stock that sold. Spans two datasets at different grains, which is the whole reason the join to Inventory is declared rather than written per query.",
+   definition:"The share of available stock that sold. Spans two tables at different grains, which is the whole reason the join to Inventory is declared rather than written per query.",
    bindings:[]},
 
   {id:"rm_discrate", model:"mdl_retail", name:"Discount Rate", type:"ratio", status:"Draft", termId:null,
@@ -44371,7 +44371,7 @@ const slUndeclaredDims = (mets, dims) => {
   return out;
 };
 
-// Columns on a dataset that are not yet a field — what you can still declare.
+// Columns on a table that are not yet a field — what you can still declare.
 const slSpareColumns = (ent, dims, facts) => {
   if (!ent) return [];
   const used = new Set([...(dims||[]).filter(d=>d.entity===ent.id).map(d=>d.column),
@@ -44659,7 +44659,7 @@ const slGates = (m, metrics, opts) => {
   const base = (m.basedOn||[]).map(id=>(metrics||_slState.metrics).find(x=>x.id===id)).filter(Boolean);
   return [
     {k:"entity",  ok:!!ent,                       l:"Dataset and grain declared",
-     detail: ent ? `${ent.name} · one row per ${ent.key}` : "No dataset selected — the metric has no grain."},
+     detail: ent ? `${ent.name} · one row per ${ent.key}` : "No table selected — the metric has no grain."},
     {k:"time",    ok:!!m.timeDim && !!m.timeGrain, l:"Time dimension declared",
      detail: m.timeDim ? `${m.timeDim} at ${m.timeGrain} grain` : "No time dimension — the metric cannot be trended."},
     {k:"binding", ok:(m.bindings||[]).some(b=>b.confirmed), l:"At least one confirmed binding",
@@ -44854,7 +44854,7 @@ const SLBuilderDrawer = ({open, onClose, onSave, metrics, dims, facts, entities,
 
   if(!open || !m) return null;
   const patch = (p) => setM(prev=>({...prev,...p}));
-  // Scoped when a model is being created — only its own datasets exist yet.
+  // Scoped when a model is being created — only its own tables exist yet.
   const ents = entities || _slState.entities;
   const ent = m.entity ? (ents.find(x=>x.id===m.entity) || slEntity(m.entity)) : null;
   const tableCols = ent ? (SCHEMA[ent.table]||[]) : [];
@@ -44864,7 +44864,7 @@ const SLBuilderDrawer = ({open, onClose, onSave, metrics, dims, facts, entities,
 
   // AI proposes against the chosen entity's table, using profiling + classification.
   const runPropose = () => {
-    if(!ent) { onToast && onToast("Pick a dataset first — a binding needs a table to look in.","error"); return; }
+    if(!ent) { onToast && onToast("Pick a table first — a binding needs a table to look in.","error"); return; }
     setThinking(true);
     setTimeout(()=>{ setProposed(slPropose(ent.table, m.name.split(" ").pop())); setThinking(false); },650);
   };
@@ -44946,8 +44946,8 @@ const SLBuilderDrawer = ({open, onClose, onSave, metrics, dims, facts, entities,
                   <SLSelect value={m.type} onChange={e=>patch({type:e.target.value})} options={Object.entries(SL_TYPES).map(([v,t])=>({v,l:t.l}))}/>
                 </SLField>
 
-                <SLField label="Dataset" hint={ent ? `One row per ${ent.key} in ${ent.table}. ${ent.evidence}` : "The grain the metric resolves to. A metric with no grain cannot be certified."}>
-                  <SLSelect value={m.entity} onChange={e=>patch({entity:e.target.value, col:"", timeDim:"", dims:[]})} placeholder="Select a dataset"
+                <SLField label="Table" hint={ent ? `One row per ${ent.key} in ${ent.table}. ${ent.evidence}` : "The grain the metric resolves to. A metric with no grain cannot be certified."}>
+                  <SLSelect value={m.entity} onChange={e=>patch({entity:e.target.value, col:"", timeDim:"", dims:[]})} placeholder="Select a table"
                     options={ents.map(x=>({v:x.id,l:`${x.name} — one row per ${slPKText(x)}`}))}/>
                 </SLField>
 
@@ -44956,7 +44956,7 @@ const SLBuilderDrawer = ({open, onClose, onSave, metrics, dims, facts, entities,
                   <div style={{flex:1}}><SLField label="Column"
                     hint="Declared measures first, then the table's other columns. Count works on any column.">
                     <SLSelect value={m.col} onChange={e=>patch({col:e.target.value})}
-                      placeholder={ent?"Select a column":"Select a dataset first"}
+                      placeholder={ent?"Select a column":"Select a table first"}
                       options={[...entFacts.map(x=>({v:x.column,l:`${x.name} — ${x.column}${x.additive?"":" · not additive"}`})),
                         ...tableCols.filter(c=>!entFacts.some(f=>f.column===c.name) && (/count/.test(m.agg||"") || /INT|NUMERIC|NUMBER|DECIMAL|FLOAT|DOUBLE|REAL|MONEY/i.test(c.type||"")))
                           .map(c=>({v:c.name,l:`${c.name} — ${c.type}`}))]}/></SLField></div>
@@ -45027,7 +45027,7 @@ const SLBuilderDrawer = ({open, onClose, onSave, metrics, dims, facts, entities,
 
                 <div style={{display:"flex",gap:14}}>
                   <div style={{flex:1}}><SLField label="Time dimension" hint="Required to certify.">
-                    <SLSelect value={m.timeDim} onChange={e=>patch({timeDim:e.target.value})} placeholder={ent?"Select a time column":"Pick a dataset first"}
+                    <SLSelect value={m.timeDim} onChange={e=>patch({timeDim:e.target.value})} placeholder={ent?"Select a time column":"Pick a table first"}
                       options={ent?ent.timeDims:[]}/></SLField></div>
                   <div style={{flex:1}}><SLField label="Time grain"><SLSelect value={m.timeGrain} onChange={e=>patch({timeGrain:e.target.value})} options={SL_GRAINS}/></SLField></div>
                   <div style={{flex:1}}><SLField label="Unit"><SLSelect value={m.unit} onChange={e=>patch({unit:e.target.value})} options={["USD","EUR","GBP","%","users","orders","count"]}/></SLField></div>
@@ -45053,7 +45053,7 @@ const SLBuilderDrawer = ({open, onClose, onSave, metrics, dims, facts, entities,
               <SLSection title="Bindings"
                 note="EDG proposes columns from profiling and classifications. A steward confirms."
                 right={<Btn small variant="primary" icon={Ic.bot(12)} onClick={runPropose} disabled={thinking}>{thinking?"Looking…":"Propose bindings"}</Btn>}>
-                {!ent && <div style={{padding:"28px 20px",textAlign:"center",color:T.textMuted,fontSize:12.5,background:T.bgElevated,border:`1px dashed ${T.border}`,borderRadius:10}}>Pick a dataset in Definition first — a binding needs a table to look in.</div>}
+                {!ent && <div style={{padding:"28px 20px",textAlign:"center",color:T.textMuted,fontSize:12.5,background:T.bgElevated,border:`1px dashed ${T.border}`,borderRadius:10}}>Pick a table in Definition first — a binding needs a table to look in.</div>}
                 {ent && proposed.length===0 && !thinking &&
                   <div style={{padding:"28px 20px",textAlign:"center",color:T.textMuted,fontSize:12.5,background:T.bgElevated,border:`1px dashed ${T.border}`,borderRadius:10}}>
                     Nothing proposed yet. EDG will read the profile of every column in <b style={{color:T.textSub}}>{ent.table}</b> and rank the candidates.
@@ -45094,7 +45094,7 @@ const SLBuilderDrawer = ({open, onClose, onSave, metrics, dims, facts, entities,
             {sec==="columns" && <div style={{height:1,background:T.border,margin:"22px 0"}}/>}
             {sec==="columns" && <>
               <SLSection title="Dimensions" note="Only what this model declares. Add more on the Fields tab.">
-                {!ent && <div style={{padding:"28px 20px",textAlign:"center",color:T.textMuted,fontSize:12.5,background:T.bgElevated,border:`1px dashed ${T.border}`,borderRadius:10}}>Pick a dataset in Definition first.</div>}
+                {!ent && <div style={{padding:"28px 20px",textAlign:"center",color:T.textMuted,fontSize:12.5,background:T.bgElevated,border:`1px dashed ${T.border}`,borderRadius:10}}>Pick a table in Definition first.</div>}
                 {ent && entDims.length===0 && <div style={{padding:"24px 20px",textAlign:"center",background:T.bgElevated,border:`1px dashed ${T.border}`,borderRadius:10}}>
                   <div style={{fontSize:12.5,color:T.text,fontWeight:600,marginBottom:4}}>No dimensions declared on {ent.name}</div>
                   <div style={{fontSize:11.5,color:T.textMuted,lineHeight:1.55}}>The metric will still compute — it just cannot be broken down by anything.</div>
@@ -45488,7 +45488,7 @@ const SLImportDrawer = ({open, onClose, onOpenInBuilder}) => {
           <div style={{marginTop:10}}><Btn small onClick={()=>{ const r = SMAI.importDefinition(fmt, text, smaiCtx()); setRes(r); }}>✦ Convert</Btn></div>
           {res && !res.ok && <div style={{marginTop:12,fontSize:12,color:T.rose}}>{res.error}</div>}
           {res && res.ok && <div style={{marginTop:14}}>
-            <SmaiHead title="Datasets" count={res.datasets.length}/>
+            <SmaiHead title="Tables" count={res.datasets.length}/>
             {res.datasets.map(d=>{ const a = pool.find(x=>x.name===d.table); return (
               <div key={d.table} style={{padding:"9px 12px",background:T.bgSurface,border:`1px solid ${a?T.border:T.amber+"55"}`,borderRadius:8,marginBottom:6,fontSize:11.5}}>
                 <b style={{color:T.text}}>{d.table}</b> <span style={{color:T.textMuted}}>· grain {d.keys.join(" + ")||"—"}{d.keyProv?" · ✦ filled":""} · {d.measures.length} measure{d.measures.length===1?"":"s"}</span>
@@ -45568,7 +45568,7 @@ const SmaiSettings = ({onToast}) => {
 // glossary keeps the word, the ontology keeps the thing. Logic lives in
 // src/ontology/ (engine.js, ai.js); this block is state and screens.
 
-const ONT_KEY = "solix-edg.prototype.ont.v2";
+const ONT_KEY = "solix-edg.prototype.ont.v3";
 const OAI_KEY = "solix-edg.prototype.oai.v1";
 
 // Seed: three worked examples (src/ontology/examples.js) — Order to Cash
@@ -45748,12 +45748,12 @@ const OntGraph = ({o, selected, onSelect}) => {
 
 // ── Editors ──
 // ── Catalog helpers shared by the class editor, the graph and the workbench ──
-// Every option is a catalog table (or a semantic dataset's table when the catalog
+// Every option is a catalog table (or a semantic table's table when the catalog
 // has not scanned it); MAP.sourceFor decides whether the mapping goes through a
-// semantic-model dataset or straight to the table.
+// semantic-model table or straight to the table.
 const ontCatalogOptions = () => {
   const assets = slModellableAssets();
-  const extra = _slState.entities.filter(e=>!assets.some(a=>a.name===e.table)).map(e=>({v:"t:"+e.table, l:`${e.table} · ${e.name} dataset`}));
+  const extra = _slState.entities.filter(e=>!assets.some(a=>a.name===e.table)).map(e=>({v:"t:"+e.table, l:`${e.table} · ${e.name} table`}));
   const seen = new Set();   // one entry per table name, even when two connections hold it
   return [...assets.map(a=>({v:"t:"+a.name, l:`${a.name} · ${a.db||a.service}`})), ...extra].filter(x=>!seen.has(x.v) && seen.add(x.v));
 };
@@ -45772,7 +45772,7 @@ const OntSourceRow = ({m, onRemove, onAsset, broken, compact}) => {
       <span style={{color:broken?T.rose:T.green,fontSize:12}}>{broken?"!":"✓"}</span>
       <div style={{flex:1,minWidth:0}}>
         <div style={{fontSize:12,fontWeight:600,color:T.text,fontFamily:"ui-monospace,monospace"}}>{table||"missing"}</div>
-        <div style={{fontSize:10.5,color:T.textMuted}}>{m.kind==="dataset" ? `Semantic dataset${models.length?` · ${models.join(", ")}`:""}` : "Catalog asset"}{(m.target.keys||[]).length?` · key ${m.target.keys.join(" + ")}`:""}{table && ASSETS.find(a=>a.name===table) ? ` · catalog ID ${ASSETS.find(a=>a.name===table).id}` : ""}</div>
+        <div style={{fontSize:10.5,color:T.textMuted}}>{m.kind==="dataset" ? `Semantic table${models.length?` · ${models.join(", ")}`:""}` : "Catalog asset"}{(m.target.keys||[]).length?` · key ${m.target.keys.join(" + ")}`:""}{table && ASSETS.find(a=>a.name===table) ? ` · catalog ID ${ASSETS.find(a=>a.name===table).id}` : ""}</div>
       </div>
       {m.prov && m.prov.by==="ai" && <SmaiChip conf={m.prov.conf||0.8} why={`Accepted AI suggestion · ${m.prov.why||""}`}/>}
       <OntCatalogLink table={table} onAsset={onAsset}/>
@@ -46539,7 +46539,7 @@ const OntNewDrawer = ({open, mode0, target, onClose, onCreated, onToast}) => {
               {method==="generate" && <>
                 <OntField label={<Req>Semantic models</Req>}>
                   <OntTable empty="No semantic models" onRow={r=>setMdlIds(p=>p.includes(r.key)?p.filter(x=>x!==r.key):[...p,r.key])}
-                    cols={[{l:"",w:"28px"},{l:"Semantic model",w:"1.6fr"},{l:"Domain"},{l:"Datasets",w:".6fr"},{l:"Status",w:".7fr"}]}
+                    cols={[{l:"",w:"28px"},{l:"Semantic model",w:"1.6fr"},{l:"Domain"},{l:"Tables",w:".6fr"},{l:"Status",w:".7fr"}]}
                     rows={_slState.models.map(m=>({key:m.id, cells:[<input type="checkbox" readOnly checked={mdlIds.includes(m.id)}/>, m.name, m.domain, String((m.entityIds||[]).length), m.status]}))}/>
                 </OntField>
                 <label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,color:T.text}}><input type="checkbox" checked={useGlossary} onChange={e=>setUseGlossary(e.target.checked)}/> Use glossary concepts and hierarchy</label>
@@ -46773,7 +46773,7 @@ const OntMappingsTab = ({o, onToast, onNav, initialClass, onAsset}) => {
     if(by!=="human") oaiDecide("mapping","accepted",s.title); };
   const remove = (id) => ontPatch(o.id, x=>({...x, mappings:MAP.mappingsOf(x).filter(m=>m.id!==id)}));
   const dismiss = (s) => { setGone(g=>({...g,[s.key]:true})); oaiDecide("mapping","rejected",s.title); };
-  // Accepting datasets unlocks fields, joins and metrics — so accept in rounds.
+  // Accepting tables unlocks fields, joins and metrics — so accept in rounds.
   const acceptAll = () => {
     let n = 0;
     for(let round=0; round<3; round++){
@@ -46888,7 +46888,7 @@ const OntMappingsTab = ({o, onToast, onNav, initialClass, onAsset}) => {
               return <div key={r.id}>
                 {m ? <Mapped m={m} label={`${c.name} ${r.name} ${to?to.name:"?"} ← ${MAP.describeTarget(m, ctx)}`}/>
                    : sFor(s=>s.relId===r.id).length ? sFor(s=>s.relId===r.id).map(s=><SugCard key={s.key} s={s}/>)
-                   : <div style={{fontSize:11.5,color:T.textMuted,marginBottom:6}}>{c.name} {r.name} {to?to.name:"?"} · map both datasets first</div>}
+                   : <div style={{fontSize:11.5,color:T.textMuted,marginBottom:6}}>{c.name} {r.name} {to?to.name:"?"} · map both tables first</div>}
               </div>; })}
           </Section>}
 
@@ -46896,7 +46896,7 @@ const OntMappingsTab = ({o, onToast, onNav, initialClass, onAsset}) => {
             {maps.filter(m=>m.kind==="metric" && m.classId===c.id).map(m=><Mapped key={m.id} m={m}/>)}
             {sFor(s=>s.kind==="metric" && s.classId===c.id).map(s=><SugCard key={s.key} s={s}/>)}
             {!maps.some(m=>m.kind==="metric" && m.classId===c.id) && !sFor(s=>s.kind==="metric" && s.classId===c.id).length &&
-              <div style={{fontSize:11.5,color:T.textMuted}}>{ds?"No metric is computed on its dataset":"Map a dataset first"}</div>}
+              <div style={{fontSize:11.5,color:T.textMuted}}>{ds?"No metric is computed on its table":"Map a table first"}</div>}
           </Section>
         </div>}
       </div>}
@@ -46919,31 +46919,46 @@ const OntMappingsTab = ({o, onToast, onNav, initialClass, onAsset}) => {
   );
 };
 
-// ── Ontology tab on a semantic model: which classes its datasets realise ──
-const SLOntologyTab = ({mdl, ents, mets, onNav, onToast}) => {
-  const st = useOnt(); useOai();
+// ── Ontology tab on a semantic model: which classes its tables realise ──
+// ── Semantic model › Ontology tab: which ontology classes this model's tables realise.
+// Matched by table, so a class mapped straight to the catalog table counts the same
+// as one mapped through the model.
+const SLOntologyTab = ({mdl, ents, rels, mets, onNav}) => {
+  const st = useOnt();
   const ctx = mapCtx();
-  const ids = ents.map(e=>e.id);
-  const rows = st.ontologies.flatMap(o=>MAP.mappingsOf(o).filter(m=>m.kind==="dataset" && ids.includes(m.target.entityId)).map(m=>({o, m})));
-  const fieldsFor = (o, cid, eid) => MAP.mappingsOf(o).filter(m=>m.kind==="field" && m.classId===cid && m.target.entityId===eid).length;
-  const metricMaps = st.ontologies.flatMap(o=>MAP.mappingsOf(o).filter(m=>m.kind==="metric" && mets.some(x=>x.id===m.target.metricId)).map(m=>({o, m})));
-  const unmapped = ents.filter(e=>!rows.some(r=>r.m.target.entityId===e.id));
-  const sugs = oaiOn("mapping") ? st.ontologies.flatMap(o=>MAP.suggestMappings(o, ctx).filter(s=>s.kind==="dataset" && ids.includes(s.target.entityId) && s.conf>=_oai.settings.minConfidence).map(s=>({o, s}))) : [];
+  const tables = [...new Set(ents.map(e=>e.table).filter(Boolean))];
+  const relIds = new Set((rels||[]).map(r=>r.id));
+  const rows = st.ontologies.flatMap(o=>(o.classes||[]).map(c=>{
+    const maps = MAP.mappingsOf(o);
+    const srcTables = MAP.sourcesOf(o, c.id).map(m=>MAP.sourceTable(m, ctx));
+    const here = srcTables.filter(t=>tables.includes(t));
+    if(!here.length) return null;
+    const props = c.props||[];
+    const mapped = props.filter(p=>maps.some(m=>m.kind==="field" && m.classId===c.id && m.propId===p.id && here.includes(m.target.table))).length;
+    const relsOut = (o.rels||[]).filter(r=>r.from===c.id);
+    const backed = relsOut.filter(r=>maps.some(m=>(m.kind==="join" && m.relId===r.id && relIds.has(m.target.joinId)) || (m.kind==="relfield" && m.relId===r.id && here.includes(m.target.table))));
+    const measured = maps.filter(m=>m.kind==="metric" && m.classId===c.id && mets.some(x=>x.id===m.target.metricId))
+      .map(m=>(mets.find(x=>x.id===m.target.metricId)||{}).name);
+    return {o, c, here, others:srcTables.filter(t=>!tables.includes(t)), props:props.length, mapped, relsOut:relsOut.length, backed, measured};
+  }).filter(Boolean));
+  const used = new Set(rows.flatMap(r=>r.here));
+  const unused = tables.filter(t=>!used.has(t));
   const open = (o, classId) => { _ontJump = {id:o.id, tab:"overview", classId}; onNav && onNav("ontologies"); };
-  const me = "you";
+  const ontCount = new Set(rows.map(r=>r.o.id)).size;
   return (
     <div>
-      <SH title="Ontology" sub={`${ents.length-unmapped.length} of ${ents.length} datasets realise an ontology class · ${metricMaps.length} of ${mets.length} metrics say what they measure`}/>
-      <OntTable empty="No dataset in this model is mapped to an ontology yet" onRow={r=>open(r.o, r.m.classId)}
-        cols={[{l:"Dataset"},{l:"Class"},{l:"Ontology"},{l:"Fields mapped",w:".7fr"},{l:"",w:".4fr"}]}
-        rows={rows.map(({o,m})=>{ const e = ents.find(x=>x.id===m.target.entityId); const c = ontClass(o, m.classId);
-          return {key:o.id+m.id, o, m, cells:[e.name, c?c.name:"—", o.name, `${fieldsFor(o, m.classId, e.id)} / ${(c&&c.props||[]).length}`, <MapProv m={m}/>]}; })}/>
-      {sugs.length>0 && <div style={{marginTop:14}}><SmaiHead title="Suggested" count={sugs.length}/>
-        {sugs.map(({o,s})=><SmaiCard key={o.id+s.key} title={`${s.title}`} sub={`${o.name} · ${s.sub}`} conf={s.conf} why={s.why} evidence={s.evidence} acceptLabel="Map"
-          onAccept={()=>{ ontPatch(o.id, x=>({...x, mappings:[...MAP.mappingsOf(x), MAP.toMapping(s, me)]})); oaiDecide("mapping","accepted",s.title); onToast&&onToast(`${s.title} mapped in ${o.name}`,"success"); }}/>)}</div>}
-      {unmapped.length>0 && !sugs.length && <div style={{marginTop:12,fontSize:12,color:T.textMuted}}>Not mapped: {unmapped.map(e=>e.name).join(", ")}</div>}
-      {metricMaps.length>0 && <div style={{marginTop:16}}><SmaiHead title="Metrics and what they measure" count={metricMaps.length}/>
-        {metricMaps.map(({o,m})=><div key={o.id+m.id} style={{fontSize:12,color:T.textSub,padding:"4px 0"}}>{(mets.find(x=>x.id===m.target.metricId)||{}).name} measures <b style={{color:T.text}}>{(ontClass(o,m.classId)||{}).name}</b> · {o.name}</div>)}</div>}
+      <SH title="Ontology" sub={`${rows.length} class${rows.length===1?"":"es"} in ${ontCount} ontolog${ontCount===1?"y":"ies"} · ${used.size} of ${tables.length} tables`}/>
+      <OntTable empty="No table in this model realises an ontology class" onRow={r=>open(r.o, r.c.id)}
+        cols={[{l:"Class",w:"1fr"},{l:"Ontology",w:"1fr"},{l:"Tables",w:"1.3fr"},{l:"Properties",w:".7fr"},{l:"Relationships",w:"1.2fr"},{l:"Metrics",w:"1fr"}]}
+        rows={rows.map(r=>({key:r.o.id+r.c.id, o:r.o, c:r.c, cells:[
+          <b style={{color:T.text}}>{r.c.name}</b>,
+          r.o.name,
+          <span style={{fontFamily:"ui-monospace,monospace",fontSize:11}}>{r.here.join(", ")}{r.others.length?<span style={{color:T.textMuted}}> + {r.others.join(", ")}</span>:null}</span>,
+          r.props ? <span style={{color:r.mapped===r.props?T.green:T.amber,fontWeight:600}}>{r.mapped} of {r.props}</span> : "—",
+          r.relsOut ? (r.backed.length ? r.backed.map(x=>x.name).join(", ") : <span style={{color:T.textMuted}}>None backed here</span>) : "—",
+          r.measured.length ? r.measured.join(", ") : "—"]}))}/>
+      {unused.length>0 && <div style={{marginTop:14,fontSize:12,color:T.textMuted}}>
+        Not in any ontology: <span style={{fontFamily:"ui-monospace,monospace",color:T.textSub}}>{unused.join(", ")}</span></div>}
     </div>
   );
 };
@@ -47283,7 +47298,7 @@ const kgLineage = () => {
 const kgInputs = () => ({
   assets: ASSETS, schemaOf: t=>SCHEMA[t]||[], lineage: kgLineage(), ai: aiKgEdges(),
   terms: _gtState.map(t=>({id:t.id, name:t.term, termType:t.termType, linkedAssets:t.linkedAssets||[], owners:t.owners||(t.owner?[t.owner]:[])})),
-  semantic: {models:_slState.models, entities:_slState.entities, rels:_slState.rels, metrics:_slState.metrics},
+  semantic: {models:_slState.models, entities:_slState.entities, rels:_slState.rels, metrics:_slState.metrics, dims:_slState.dims, facts:_slState.facts},
   ontologies: ontLoad().ontologies,
   teams: TEAMS_INIT.map(t=>({name:t.name, members:TEAMS_DATA.filter(u=>u.team===t.name).map(u=>u.email.split("@")[0])})),
   products: _dpState.map(p=>({id:p.id, name:p.displayName||p.name, domain:p.domain, owners:p.owners||[], assets:(p.assetIds||[]).map(id=>(ASSETS.find(a=>a.id===id)||{}).name).filter(Boolean)})),
@@ -47445,7 +47460,7 @@ const KgCanvas = ({graph, focus, onFocus, height=520}) => {
     [...groups.values()].sort((a,b)=>a.k.localeCompare(b.k)).forEach(g=>{
       g.items.slice(0,5).forEach(({n,e})=>{ shown.push(n); edgesOut.push(e); });
       if(g.items.length>5){ const id = `more:${g.k}`; const t = KG.NODE_TYPES[g.type]||{l:g.type};
-        shown.push({id, type:g.type, label:`+${g.items.length-5} more ${t.l.toLowerCase()}${g.items.length-5===1?"":"s"}`, more:true});
+        shown.push({id, type:g.type, label:`+${g.items.length-5} more ${t.l.toLowerCase()}${g.items.length-5===1?"":/(s|ss)$/.test(t.l)?"es":"s"}`, more:true});
         edgesOut.push({...g.e, id:`e_${id}`, from:g.e.from===focus?focus:id, to:g.e.from===focus?id:focus}); }
     });
     return {focusNode:byId.get(focus), others:shown, edges:edgesOut};
@@ -48479,6 +48494,7 @@ const OntologyView = ({onToast, onNav, onAsset}) => {
     {key:"individuals",label:`Values · ${(o.individuals||[]).length}`},
     {key:"validation",label:(()=>{ const r = OMD.validateMetadata(o, ontMdCtx()), f = OMD.runTests(o, ontMdCtx()).filter(t=>!t.pass).length; const n = r.violations + f; return n ? `Validation · ${n}` : "Validation"; })()},
     ...(ONT_AI_UI && _oai.settings.enabled?[{key:"ai",label:"AI suggestions"}]:[]),
+    {key:"kg",label:"Knowledge Graph"},
     {key:"source",label:"Configuration"}];
   const nm = (id) => (ontClass(o,id)||{}).name||"—";
   const doReview = () => { const at = new Date().toISOString(), note = reviewNote.trim();
@@ -48632,6 +48648,7 @@ const OntologyView = ({onToast, onNav, onAsset}) => {
               (()=>{ const m = ontRelField(o, r.id); return m && m.target.column ? <OntMono>{m.target.table}.{m.target.column}</OntMono> : m ? <span style={{color:T.rose}}>{m.target.table} · no field</span> : <span style={{color:T.amber}}>Not mapped</span>; })()]}))}/>}
         </>}
         {tab==="ai" && <OntAiTab o={o} onToast={onToast} onOpenClass={(id)=>setClassEdit(ontClass(o,id))}/>}
+        {tab==="kg" && <KgObjectTab ids={[`ontology:${o.id}`]} name={o.name} onAsset={onAsset}/>}
         {tab==="validation" && <OntValidationTab o={o} me={me} onToast={onToast} onRule={k=>setConEdit(k)} onOpenMapping={(r)=>{ const rr = o.rels.find(x=>ontNodeLabel(o, r.focusNode).endsWith(`${nm(x.from)} ${x.name}`) || x.iri===r.focusNode); if(rr) setRelEdit(rr); }}/>}
         {tab==="individuals" && <>
           <div style={{display:"flex",gap:8,marginBottom:12,alignItems:"center"}}>
@@ -48719,7 +48736,7 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
   const isEdit = !!model;
   const SECTIONS = [
     {k:"identity", l:"Identity",  d:"Name, domain, owner"},
-    {k:"assets",   l:"Datasets",  d:"Tables the model is built from"},
+    {k:"assets",   l:"Tables",  d:"Tables the model is built from"},
     {k:"joins",    l:"Joins",     d:"How the tables connect"},
     {k:"fields",   l:"Fields",    d:"Dimensions and measures"},
     {k:"metrics",  l:"Metrics",   d:"The numbers the model computes"},
@@ -48757,8 +48774,8 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
       setMetricOpen(false); setFieldEdit(null);
       return;
     }
-    // An existing model opens with everything it already has: its datasets, its joins,
-    // the dimensions and measures declared on its datasets, and its metrics.
+    // An existing model opens with everything it already has: its tables, its joins,
+    // the dimensions and measures declared on its tables, and its metrics.
     const ids = model.entityIds||[];
     const assetIds = ids.map(id=>((existingEntities||[]).find(e=>e.id===id)||{}).assetId).filter(x=>x!=null);
     const fields = {}, fieldMeta = {};
@@ -48835,7 +48852,7 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
       joinType:slJoinType(j), fanOutSafe:!(ck&&ck.fanOut),
       note: j.note || `Declared by hand${f.length>1?` on ${f.length} column pairs`:""}. ${ck&&ck.fanOut?"Flagged: the right-hand column is not unique.":"Checked against column profiles."}`}; });
 
-  // Datasets as the shared editors expect them — the ones this model will have,
+  // Tables as the shared editors expect them — the ones this model will have,
   // not the ones already in the store.
   const draftEnts  = derived.map(x=>x.entity);
   const draftDims  = Object.entries(d.fields||{}).filter(([,r])=>r==="dimension")
@@ -48848,7 +48865,7 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
   const noKey = derived.filter(x=>!slKeys(x.entity).length);
   const ready = d.name.trim() && d.owner && d.assetIds.length>0 && noKey.length===0;
   const notReady = !d.name.trim() ? "Give the model a name." : !d.owner ? "Pick an owner."
-    : d.assetIds.length===0 ? "Pick at least one dataset." : noKey.length ? "Every dataset needs a primary key." : "";
+    : d.assetIds.length===0 ? "Pick at least one dataset." : noKey.length ? "Every table needs a primary key." : "";
   const secIdx = SECTIONS.findIndex(s=>s.k===sec);
   const goTo = (i) => setSec(SECTIONS[Math.max(0, Math.min(SECTIONS.length-1, i))].k);
   const last = secIdx===SECTIONS.length-1;
@@ -48976,11 +48993,11 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
             {sec==="joins" && <>
               {derived.length<2
                 ? <div style={{padding:"26px 20px",textAlign:"center",color:T.textMuted,fontSize:12.5,background:T.bgElevated,border:`1px dashed ${T.border}`,borderRadius:10}}>
-                    Select two or more datasets to add joins.
+                    Select two or more tables to add joins.
                   </div>
                 : <>
                   <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
-                    <span style={{fontSize:12,color:T.textMuted,flex:1}}>{completeJoins.length} join{completeJoins.length===1?"":"s"} · {derived.length} datasets</span>
+                    <span style={{fontSize:12,color:T.textMuted,flex:1}}>{completeJoins.length} join{completeJoins.length===1?"":"s"} · {derived.length} tables</span>
                     <Btn small variant="primary" icon={Ic.plus(11)} onClick={addJoin}>Add join</Btn>
                   </div>
 
@@ -49037,7 +49054,7 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
                   onClick={()=>setFieldEdit("new")}>Add a calculated field</Btn>
               </div>
               {derived.length===0
-                ? <div style={{fontSize:12,color:T.textMuted}}>Select a dataset first.</div>
+                ? <div style={{fontSize:12,color:T.textMuted}}>Select a table first.</div>
                 : derived.map(({entity})=>{
                     const cols = SCHEMA[entity.table] || [];
                     const keys = slKeys(entity);
@@ -49123,10 +49140,10 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
               <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:14}}>
                 <div style={{fontSize:12,color:T.textMuted,flex:1}}>{d.metrics.length} metric{d.metrics.length===1?"":"s"}</div>
                 <Btn small variant="primary" icon={Ic.plus(11)}
-                  disabled={derived.length===0} title={derived.length?"":"Select a dataset first"} onClick={()=>setMetricOpen(true)}>Add metric</Btn>
+                  disabled={derived.length===0} title={derived.length?"":"Select a table first"} onClick={()=>setMetricOpen(true)}>Add metric</Btn>
               </div>
               {derived.length===0
-                ? <div style={{fontSize:12,color:T.textMuted}}>Select a dataset first.</div>
+                ? <div style={{fontSize:12,color:T.textMuted}}>Select a table first.</div>
                 : d.metrics.length===0
                   ? <div style={{padding:"18px",textAlign:"center",color:T.textMuted,fontSize:12,background:T.bgElevated,border:`1px dashed ${T.border}`,borderRadius:10}}>No metrics</div>
                   : <div style={{background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:10,overflow:"hidden"}}>
@@ -49151,7 +49168,7 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
                 {[["Model", d.name||"—"],
                   ["Domain", d.domain],
                   ["Owner", `${d.owner||"—"} · steward ${d.steward||d.owner||"—"}`],
-                  ["Datasets", d.assetIds.length ? derived.map(x=>x.asset.name).join(", ") : "none"],
+                  ["Tables", d.assetIds.length ? derived.map(x=>x.asset.name).join(", ") : "none"],
                   ["Joins", completeJoins.length ? completeJoins.map(j=>`${(entOf(j.from)||{}).name} → ${(entOf(j.to)||{}).name}`).join(" · ") : "none"],
                   ["Fields", (()=>{
                     const n = Object.values(d.fields||{}).filter(Boolean).length;
@@ -49229,7 +49246,7 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
 // is the same text that would land in the change set.
 // ═══════════════════════════════════════════════════════════════════════════
 const slSlug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"");
-// A dataset is identified by one column or several. `key` is the single-column form
+// A table is identified by one column or several. `key` is the single-column form
 // every seed and screen started with; `keys` is the general one.
 // A model's own icon and colour, so a list of them is scannable the way a list of
 // domains is. Neither is required; both have a sensible default.
@@ -49272,7 +49289,7 @@ const slDefaultAgg = (f) => (f && f.defaultAgg) || (f && f.additive===false ? ""
 const slNonAdditiveOver = (f) => (f && f.additive===false && f.nonAdditiveOver) || "";
 
 // Always-on predicates for a dataset. A cancelled order is not a sale in any model that
-// uses it, so the filter belongs to the dataset rather than being retyped per metric.
+// uses it, so the filter belongs to the table rather than being retyped per metric.
 const slEntFilters = (e) => ((e && e.filters) || []).filter(f => f && f.col && f.op);
 const slEntFilterText = (e) => slEntFilters(e).map(f=>`${f.col} ${f.op} ${f.val}`).join(" AND ");
 
@@ -49290,7 +49307,7 @@ const slJoinOptional = (r) => {
   });
 };
 
-// A field is a column on the dataset or a calculation over it. Ossie draws no
+// A field is a column on the table or a calculation over it. Ossie draws no
 // distinction — both are just an expression — so neither does anything downstream.
 const slIsComputed = (f) => !!(f && f.expr && String(f.expr).trim());
 const slFieldSql   = (f, ds) => slIsComputed(f) ? f.expr : `${ds}.${f.column}`;
@@ -49702,7 +49719,7 @@ const slInlineMetrics = (expr, ents, allMets, depth) => {
     .filter((w,i,a)=>a.indexOf(w)===i)
     .filter(w=>!SL_SQL_WORDS.test(w) && !byName[w] && !datasets.has(w));
   if(bare.length)
-    issues.push(`names ${bare.map(w=>`\`${w}\``).join(", ")}, which ${bare.length===1?"is neither a metric nor a dataset field":"are neither metrics nor dataset fields"} here`);
+    issues.push(`names ${bare.map(w=>`\`${w}\``).join(", ")}, which ${bare.length===1?"is neither a metric nor a table field":"are neither metrics nor table fields"} here`);
 
   Object.keys(byName).sort((a,b)=>b.length-a.length).forEach(slug=>{
     if(!new RegExp("\\b" + slug + "\\b").test(out)) return;
@@ -50206,7 +50223,7 @@ const slApplyOssie = (doc, ctx) => {
     changes.push(`Model publishes to: ${mx.publish_targets.join(", ")||"nothing"}`);
   }
 
-  // Datasets are addressed by name, which is the physical table — the one identifier
+  // Tables are addressed by name, which is the physical table — the one identifier
   // the document and the model are guaranteed to agree on.
   const dsFor = (e) => (doc.datasets||[]).find(d=>d.name===slSlug(e.table));
   const fieldFor = (e, col) => { const d = dsFor(e); return d && (d.fields||[]).find(f=>f.name===col); };
@@ -50233,7 +50250,7 @@ const slApplyOssie = (doc, ctx) => {
       if(JSON.stringify(fl)!==JSON.stringify(slEntFilters(e))){
         changes.push(fl.length
           ? `${e.name} always filtered: ${fl.map(f=>`${f.col} ${f.op} ${f.val}`).join(" AND ")}`
-          : `${e.name} dataset filters cleared`);
+          : `${e.name} table filters cleared`);
         next.filters = fl;
       }
     }
@@ -50243,7 +50260,7 @@ const slApplyOssie = (doc, ctx) => {
   const rels = (ctx.rels||[]).map(r=>{
     const f = ctx.ents.find(x=>x.id===r.from), t = ctx.ents.find(x=>x.id===r.to);
     if(!f||!t) return r;
-    // Two datasets can be joined twice. Matching on the ends alone finds the first one
+    // Two tables can be joined twice. Matching on the ends alone finds the first one
     // every time, so the one that joins on THESE columns wins, and only a relationship
     // that matches neither falls back to the pair.
     const mine = (doc.relationships||[]).filter(x=>x.from===slSlug(f.table) && x.to===slSlug(t.table));
@@ -50440,7 +50457,7 @@ const SLConceptCanvas = ({concepts, crels, entities, metrics, selected, onSelect
                 {(n.synonyms||[]).slice(0,2).join(" · ")||"no synonyms"}
               </text>
               <text x={n.x+12} y={n.y+52} style={{fontSize:9.5,fill:cfg.c,fontWeight:600}}>
-                {cov.realised.length ? `${cov.realised.length} dataset · ${cov.metrics.length} metric${cov.metrics.length===1?"":"s"}` : "not realised"}
+                {cov.realised.length ? `${cov.realised.length} table · ${cov.metrics.length} metric${cov.metrics.length===1?"":"s"}` : "not realised"}
               </text>
             </g>
           );
@@ -50529,7 +50546,7 @@ const SLConceptDrawer = ({concept, concepts, crels, entities, metrics, models, g
           <Head>What implements it</Head>
           {cov.realised.length===0
             ? <div style={{padding:"13px 15px",background:T.amberDim,border:`1px solid ${T.amber}35`,borderRadius:10,fontSize:11.5,color:T.textSub,lineHeight:1.6}}>
-                <b style={{color:T.text}}>Nothing implements this concept.</b> It is agreed and named, but no dataset carries its grain, so nothing can be measured or asked of it. This is the gap a glossary alone cannot show you.
+                <b style={{color:T.text}}>Nothing implements this concept.</b> It is agreed and named, but no table carries its grain, so nothing can be measured or asked of it. This is the gap a glossary alone cannot show you.
               </div>
             : cov.realised.map(e=>{
                 const em = metrics.filter(m=>m.entity===e.id);
@@ -50661,7 +50678,7 @@ const SLModelSidebar = ({mdl, ents, dims, facts, mets, gTerms, onPatch, onToast}
     <div style={{width:260,flexShrink:0,borderLeft:`1px solid ${T.border}`,background:T.bgSurface,overflowY:"auto"}}>
       <Sec>
         <SLMetaLabel>Details</SLMetaLabel>
-        {[["Domain",mdl.domain],["Datasets",String(ents.length)],["Dimensions",String(dims.length)],
+        {[["Domain",mdl.domain],["Tables",String(ents.length)],["Dimensions",String(dims.length)],
           ["Measures",String(facts.length)],["Metrics",String(mets.length)],
           ["Created",mdl.created],["Published",mdl.lastPublished||"Never"],["Synced",mdl.lastSynced||"Never"],
           ["Format",`Ossie ${OSSIE_VERSION}`]].map(([k,v])=>(
@@ -50797,7 +50814,7 @@ const SLRenameDrawer = ({open, kind, obj, term, onClose, onSave, onToast}) => {
         style={{position:"absolute",top:0,right:0,bottom:0,width:520,maxWidth:"96vw",background:T.bgSurface,borderLeft:`1px solid ${T.border}`,display:"flex",flexDirection:"column",boxShadow:"-24px 0 64px rgba(0,0,0,.3)"}}>
         <div style={{flexShrink:0,padding:"16px 22px",borderBottom:`1px solid ${T.border}`,display:"flex",alignItems:"center",justifyContent:"space-between"}}>
           <div>
-            <div style={{fontSize:14.5,fontWeight:700,color:T.text}}>{kind==="entity"?"Edit dataset":`Rename ${meta.l}`}</div>
+            <div style={{fontSize:14.5,fontWeight:700,color:T.text}}>{kind==="entity"?"Edit table":`Rename ${meta.l}`}</div>
             <div style={{fontSize:11.5,color:T.textMuted,marginTop:2}}>
               {kind==="entity" ? "What it is called, and which columns identify a row." : "The business name and the other names it answers to."}
             </div>
@@ -50861,7 +50878,7 @@ const SLRenameDrawer = ({open, kind, obj, term, onClose, onSave, onToast}) => {
                 {/* The predicate that is true for every reader of this dataset. Today
                     it gets retyped into each metric, which is three places to forget it. */}
                 <SLField label="Always filtered"
-                  hint="Conditions that hold wherever this dataset is read, not just inside one metric. A cancelled order is not a sale in any model that uses it.">
+                  hint="Conditions that hold wherever this table is read, not just inside one metric. A cancelled order is not a sale in any model that uses it.">
                   {(d.filters||[]).map((fl,i)=>(
                     <div key={i} style={{display:"flex",gap:8,alignItems:"center",marginBottom:7}}>
                       <div style={{flex:1,minWidth:0}}>
@@ -50989,7 +51006,7 @@ const SLRelNode = ({data}) => {
   );
 };
 const SL_REL_NODE_TYPES = {slRelNode: SLRelNode};
-// Vertical pitch between datasets in one column of the graph.
+// Vertical pitch between tables in one column of the graph.
 const SL_REL_ROW = 196;
 
 // ── Edit a join after the model exists. Declaring one only at creation meant the
@@ -51046,7 +51063,7 @@ const SLJoinDrawer = ({open, join, entities, onClose, onSave, onDelete, onToast}
           <div>
             <div style={{fontSize:14.5,fontWeight:700,color:T.text}}>{d.id?"Edit join":"Add a join"}</div>
             <div style={{fontSize:11.5,color:T.textMuted,marginTop:2}}>
-              Which datasets connect, and on which columns. A metric can only be sliced by a dimension it can reach through these.
+              Which tables connect, and on which columns. A metric can only be sliced by a dimension it can reach through these.
             </div>
           </div>
           <button onClick={onClose} style={{background:"transparent",border:"none",color:T.textMuted,cursor:"pointer",display:"flex"}}>{Ic.x(15)}</button>
@@ -51055,15 +51072,15 @@ const SLJoinDrawer = ({open, join, entities, onClose, onSave, onDelete, onToast}
         <div style={{flex:1,overflowY:"auto",padding:"18px 22px"}}>
           <div style={{display:"flex",gap:12,alignItems:"flex-end",marginBottom:16}}>
             <div style={{flex:1}}>
-              <SLField label="Many side" hint="The dataset with repeated values.">
-                <SLSelect value={d.from} onChange={e=>setD({...d,from:e.target.value,pairs:[{from:"",to:""}]})} placeholder="Select a dataset"
+              <SLField label="Many side" hint="The table with repeated values.">
+                <SLSelect value={d.from} onChange={e=>setD({...d,from:e.target.value,pairs:[{from:"",to:""}]})} placeholder="Select a table"
                   options={entities.map(e=>({v:e.id,l:e.name}))}/>
               </SLField>
             </div>
             <div style={{paddingBottom:18,color:T.textMuted,fontSize:15}}>→</div>
             <div style={{flex:1}}>
-              <SLField label="One side" hint="The dataset each row points at.">
-                <SLSelect value={d.to} onChange={e=>setD({...d,to:e.target.value,pairs:[{from:"",to:""}]})} placeholder="Select a dataset"
+              <SLField label="One side" hint="The table each row points at.">
+                <SLSelect value={d.to} onChange={e=>setD({...d,to:e.target.value,pairs:[{from:"",to:""}]})} placeholder="Select a table"
                   options={entities.filter(e=>e.id!==d.from).map(e=>({v:e.id,l:e.name}))}/>
               </SLField>
             </div>
@@ -51168,13 +51185,13 @@ const SLErdMarkers = () => (
   <svg width="0" height="0" style={{position:"absolute"}} aria-hidden="true">
     <defs>
       {Object.entries(SL_ERD_TONES).map(([k,c])=>[
-        // Many. Sits at the start of the line, so the foot opens onto the dataset and
+        // Many. Sits at the start of the line, so the foot opens onto the table and
         // the three prongs converge into the line.
         <marker key={`crow-${k}`} id={`slCrow-${k}`} viewBox="0 0 20 20" markerUnits="userSpaceOnUse"
                 markerWidth="20" markerHeight="20" refX="1" refY="10" orient="auto">
           <path d="M17 10 L1 2 M17 10 L1 10 M17 10 L1 18" stroke={c} strokeWidth="1.5" fill="none" strokeLinecap="round"/>
         </marker>,
-        // One. A single bar across the line at the dataset it points at.
+        // One. A single bar across the line at the table it points at.
         <marker key={`one-${k}`} id={`slOne-${k}`} viewBox="0 0 20 20" markerUnits="userSpaceOnUse"
                 markerWidth="20" markerHeight="20" refX="19" refY="10" orient="auto">
           <path d="M13 2 L13 18" stroke={c} strokeWidth="1.8" fill="none" strokeLinecap="round"/>
@@ -51205,12 +51222,12 @@ const SLRelCanvas = ({entities, rels, metrics, dims, facts, selected, onSelect, 
   const [rf, setRf] = useState(null);
 
   // Two columns held up at three datasets. A real model snowflakes, so lay it out by
-  // how many joins a dataset sits from the fact: the many side first, then everything
-  // one hop out, then everything two hops out. A dataset nothing points at is a fact.
+  // how many joins a table sits from the fact: the many side first, then everything
+  // one hop out, then everything two hops out. A table nothing points at is a fact.
   const layout = useMemo(()=>{
     const depth = {};
     entities.forEach(e=>{ depth[e.id] = rels.some(r=>r.to===e.id) ? null : 0; });
-    // Everything downstream of a level-0 dataset, breadth first, guarded against cycles.
+    // Everything downstream of a level-0 table, breadth first, guarded against cycles.
     for(let pass=0; pass<entities.length; pass++){
       let moved = false;
       rels.forEach(r=>{
@@ -51221,7 +51238,7 @@ const SLRelCanvas = ({entities, rels, metrics, dims, facts, selected, onSelect, 
       });
       if(!moved) break;
     }
-    // A dataset in a cycle never resolves. Put it at the front rather than nowhere.
+    // A table in a cycle never resolves. Put it at the front rather than nowhere.
     entities.forEach(e=>{ if(depth[e.id]===null || depth[e.id]===undefined) depth[e.id] = 0; });
 
     const cols = {};
@@ -51237,7 +51254,7 @@ const SLRelCanvas = ({entities, rels, metrics, dims, facts, selected, onSelect, 
     return pos;
   },[entities.map(e=>e.id).join(), rels.map(r=>r.id).join()]);
 
-  // A three-dataset model fits in 520px. An eleven-dataset one does not, and a graph
+  // A three-table model fits in 520px. An eleven-table one does not, and a graph
   // you have to pan around to see is a graph nobody reads.
   const tallestCol = useMemo(()=>{
     const n = {};
@@ -51282,7 +51299,7 @@ const SLRelCanvas = ({entities, rels, metrics, dims, facts, selected, onSelect, 
       const risky = r.fanOutSafe === false;
       const tone  = dim ? "mute" : risky ? "risk" : "base";
       const c = dim ? "#e2e8f0" : risky ? "#dc2626" : "#94a3b8";
-      // The columns a join is on belong in the dataset panel, not written across the
+      // The columns a join is on belong in the table panel, not written across the
       // canvas. An ER diagram says cardinality with its ends.
       return {
         id: r.id, source: r.from, target: r.to,
@@ -51321,7 +51338,7 @@ const SLRelCanvas = ({entities, rels, metrics, dims, facts, selected, onSelect, 
         <SLErdKey d="M24 6 L13 1 M24 6 L13 6 M24 6 L13 12" label="Many"/>
         <SLErdKey d="M20 1 L20 11" label="One"/>
         <SLErdKey d="M22 1 L22 11 M17.5 6 m-2.6 0 a2.6 2.6 0 1 0 5.2 0 a2.6 2.6 0 1 0 -5.2 0" label="Zero or one"/>
-        <span style={{fontSize:10.5,color:"#94a3b8"}}>click a dataset for its joins</span>
+        <span style={{fontSize:10.5,color:"#94a3b8"}}>click a table for its joins</span>
         {selected && <button onClick={()=>onSelect(null)}
           style={{padding:"4px 11px",borderRadius:6,background:"#fff",border:"1px solid #e2e8f0",color:"#64748b",fontSize:11.5,cursor:"pointer",fontFamily:"inherit"}}>
           Clear
@@ -51364,7 +51381,7 @@ const SLRelCanvas = ({entities, rels, metrics, dims, facts, selected, onSelect, 
           {!sel
             ? <div style={{padding:"22px 18px",fontSize:11.5,color:"#64748b",lineHeight:1.65}}>
                 <div style={{fontSize:12.5,fontWeight:700,color:"#0f172a",marginBottom:8}}>{entities.length} entities · {rels.length} join{rels.length===1?"":"s"}</div>
-                Click a dataset to see its grain, its joins, what is declared against it and where it lives on each platform.
+                Click a table to see its grain, its joins, what is declared against it and where it lives on each platform.
                 {rels.length===0 && <div style={{marginTop:12,padding:"10px 12px",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:8,color:"#92400e"}}>
                   No joins declared — every metric in this model sits on a single table.
                 </div>}
@@ -51392,12 +51409,12 @@ const SLRelCanvas = ({entities, rels, metrics, dims, facts, selected, onSelect, 
                   <div style={{fontSize:10.5,color:"#16a34a",marginTop:3}}>{sel.evidence}</div>
                 </div>
 
-                {/* True for every reader of this dataset, so it belongs beside the grain
+                {/* True for every reader of this table, so it belongs beside the grain
                     rather than buried in whichever metric happened to declare it. */}
                 {slEntFilters(sel).length>0 && <div style={{padding:"9px 11px",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:8,marginBottom:14}}>
                   <div style={{fontSize:10,fontWeight:700,color:"#b45309",letterSpacing:"0.06em",marginBottom:2}}>ALWAYS FILTERED</div>
                   <div style={{fontSize:11.5,color:"#92400e",fontFamily:"ui-monospace,monospace"}}>WHERE {slEntFilterText(sel)}</div>
-                  <div style={{fontSize:10.5,color:"#b45309",marginTop:3}}>Applies wherever this dataset is read, metric or not.</div>
+                  <div style={{fontSize:10.5,color:"#b45309",marginTop:3}}>Applies wherever this table is read, metric or not.</div>
                 </div>}
 
                 {selRels.length>0 && <><SLabel>Joins</SLabel>
@@ -51408,7 +51425,7 @@ const SLRelCanvas = ({entities, rels, metrics, dims, facts, selected, onSelect, 
                         <div style={{display:"flex",alignItems:"center",gap:8}}>
                           <div style={{fontSize:11.5,fontWeight:600,color:"#0f172a",flex:1}}>
                             {r.from===sel.id?"→":"←"} {other?other.name:"—"}
-                            {/* Two joins to the same dataset are told apart by the role, not the arrow. */}
+                            {/* Two joins to the same table are told apart by the role, not the arrow. */}
                             {r.role && <span style={{fontSize:10,fontWeight:600,color:"#7c3aed",background:"rgba(124,58,237,.1)",border:"1px solid rgba(124,58,237,.28)",borderRadius:5,padding:"1px 6px",marginLeft:6}}>{r.role}</span>}
                           </div>
                           {onEditJoin && <button onClick={()=>onEditJoin(r)} title="Edit this join"
@@ -51525,8 +51542,8 @@ const SLDimFactDrawer = ({open, kind, field, lockEntity, entities, dims, facts, 
             </div>
           </Field>
 
-          <Field label="Dataset" hint="Which dataset this field belongs to.">
-            <SLSelect value={d.entity} onChange={e=>setD({...d,entity:e.target.value,column:""})} placeholder="Select a dataset"
+          <Field label="Table" hint="Which table this field belongs to.">
+            <SLSelect value={d.entity} onChange={e=>setD({...d,entity:e.target.value,column:""})} placeholder="Select a table"
               options={entities.map(e=>({v:e.id,l:`${e.name} — ${e.table}`}))}/>
           </Field>
 
@@ -51581,7 +51598,7 @@ const SLDimFactDrawer = ({open, kind, field, lockEntity, entities, dims, facts, 
             </Field>
           </>}
 
-          {ent && !computed && <Field label="Column" hint={spare.length?`${spare.length} column${spare.length===1?"":"s"} on ${ent.table} not yet declared.`:"Every column on this dataset is already declared."}>
+          {ent && !computed && <Field label="Column" hint={spare.length?`${spare.length} column${spare.length===1?"":"s"} on ${ent.table} not yet declared.`:"Every column on this table is already declared."}>
             <div style={{display:"flex",flexDirection:"column",gap:5,maxHeight:230,overflowY:"auto"}}>
               {spare.map(c=>{
                 const on = d.column===c.name;
@@ -52121,13 +52138,13 @@ const CtxRelDrawer = ({initial, onClose, onToast}) => {
   );
 };
 
-// ── Link a model element (metric / field / dataset) to a glossary term.
+// ── Link a model element (metric / field / table) to a glossary term.
 const ctxElementsOf = (modelId) => {
   const mo = _slState.models.find(m=>m.id===modelId); if(!mo) return [];
   const ids = mo.entityIds||[];
   return [
     ..._slState.metrics.filter(m=>m.model===modelId).map(m=>({kind:"metric", id:m.id, name:m.name, cur:m.termId})),
-    ..._slState.entities.filter(e=>ids.includes(e.id)).map(e=>({kind:"dataset", id:e.id, name:`${e.name} (dataset)`, cur:e.concept})),
+    ..._slState.entities.filter(e=>ids.includes(e.id)).map(e=>({kind:"dataset", id:e.id, name:`${e.name} (table)`, cur:e.concept})),
     ..._slState.dims.filter(d=>ids.includes(d.entity)).map(d=>({kind:"field", id:d.id, name:CTX.elementName(_slState,"field",d), cur:d.termId})),
     ..._slState.facts.filter(x=>ids.includes(x.entity)).map(x=>({kind:"measure", id:x.id, name:CTX.elementName(_slState,"measure",x), cur:x.termId})),
   ];
@@ -52165,7 +52182,7 @@ const CtxLinkDrawer = ({initial, onClose, onToast}) => {
           <option value="">Select…</option>
           {["metric","dataset","field","measure"].map(k=>{
             const items = els.filter(e=>e.kind===k); if(!items.length) return null;
-            return <optgroup key={k} label={k==="metric"?"Metrics":k==="dataset"?"Datasets":k==="field"?"Dimension fields":"Measure fields"}>
+            return <optgroup key={k} label={k==="metric"?"Metrics":k==="dataset"?"Tables":k==="field"?"Dimension fields":"Measure fields"}>
               {items.map(e=><option key={e.id} value={`${e.kind}:${e.id}`}>{e.name}{e.cur?` — now: ${ctxTermName(e.cur)}`:""}</option>)}
             </optgroup>;
           })}
@@ -52219,17 +52236,17 @@ const CtxModelLinks = ({mdl, onToast, onNav}) => {
   const openTerm = (id) => onNav && onNav("glossary", {termId:id});
   return (
     <div>
-      <SH title="Glossary links" sub="Which business term each metric, field and dataset means. A proposed link is visible everywhere but is not used by context until approved and published."
+      <SH title="Glossary links" sub="Which business term each metric, field and table means. A proposed link is visible everywhere but is not used by context until approved and published."
         action={<Btn small variant="primary" onClick={()=>setDrawer({modelId:mdl.id})}>Link to term</Btn>}/>
       <Card2>
-        {links.length===0 ? <div style={{padding:16}}><CtxEmpty title="No glossary links yet" sub="Link a metric or dataset to the term it means." action={<Btn small onClick={()=>setDrawer({modelId:mdl.id})}>Link to term</Btn>}/></div>
+        {links.length===0 ? <div style={{padding:16}}><CtxEmpty title="No glossary links yet" sub="Link a metric or table to the term it means." action={<Btn small onClick={()=>setDrawer({modelId:mdl.id})}>Link to term</Btn>}/></div>
           : links.map(l=><CtxLinkRow key={l.id+l.status} l={l} showTerm showElement onToast={onToast} onOpenTerm={openTerm}/>)}
       </Card2>
       <label style={{display:"flex",alignItems:"center",gap:6,fontSize:11.5,color:T.textSub,marginTop:8,cursor:"pointer"}}>
         <input type="checkbox" checked={showClosed} onChange={e=>setShowClosed(e.target.checked)}/> Show rejected, removed and superseded links
       </label>
       {unlinked.length>0&&<div style={{marginTop:18}}>
-        <SH title={`Not linked · ${unlinked.length}`} sub="Metrics and datasets with no business meaning declared."/>
+        <SH title={`Not linked · ${unlinked.length}`} sub="Metrics and tables with no business meaning declared."/>
         <Card2>{unlinked.map(e=>(
           <div key={e.kind+e.id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 12px",borderBottom:`1px solid ${T.border}`}}>
             <span style={{fontSize:10,fontWeight:700,color:T.textMuted,textTransform:"uppercase",width:62}}>{CTX.LINK_KINDS[e.kind].l}</span>
@@ -52303,7 +52320,7 @@ const CtxModelVersions = ({mdl, onGoTo, onToast}) => {
             <div style={{display:"flex",alignItems:"center",gap:6}}><span style={{fontSize:12.5,fontWeight:700,color:T.text}}>v{v.n}</span><CtxChip s={v.id===pubId?"published":"superseded"}/></div>
             <div style={{fontSize:11,color:T.textMuted,marginTop:3}}>{ctxFmtAt(v.publishedAt)} · {v.publishedBy}</div>
             {v.note&&<div style={{fontSize:11,color:T.textSub,marginTop:2}}>{v.note}</div>}
-            <div style={{fontSize:10.5,color:T.textMuted,marginTop:2}}>{v.snapshot.metrics.length} metrics · {v.snapshot.entities.length} datasets · #{v.hash}</div>
+            <div style={{fontSize:10.5,color:T.textMuted,marginTop:2}}>{v.snapshot.metrics.length} metrics · {v.snapshot.entities.length} tables · #{v.hash}</div>
           </button>))}</Card2>
       </div>
     </div>
@@ -52423,7 +52440,7 @@ const CtxExplorer = ({onToast, onNav, onImpact}) => {
   edges = edges.filter(e => ids.has(e.from) && ids.has(e.to));
   if(connectedOnly && !focus){ const c = new Set(edges.flatMap(e=>[e.from,e.to])); nodes = nodes.filter(n=>c.has(n.id)); }
   const qHit = (n) => q.trim() && n.name.toLowerCase().includes(q.trim().toLowerCase());
-  // Layout: one column per layer, model → dataset → metric/field → term.
+  // Layout: one column per layer, model → table → metric/field → term.
   const NW=190, NH=30, GX=90, GY=12, PX=16, PY=34;
   const cols = [[],[],[],[]];
   nodes.forEach(n => cols[CTX.NODE_KINDS[n.kind].col].push(n));
@@ -52859,7 +52876,7 @@ const CtxImpact = ({target, setTarget, onNav}) => {
     <div>
       <div style={{display:"flex",gap:10,alignItems:"flex-end",marginBottom:16,flexWrap:"wrap"}}>
         <div style={{width:160}}><CtxLabel>Changing a</CtxLabel><CtxSel ariaLabel="Target type" value={kind} onChange={v=>setTarget({kind:v, id:""})}>
-          {[["term","Glossary term"],["metric","Metric"],["field","Dimension field"],["measure","Measure field"],["dataset","Dataset"],["model","Semantic model"]].map(([k,l])=><option key={k} value={k}>{l}</option>)}</CtxSel></div>
+          {[["term","Glossary term"],["metric","Metric"],["field","Dimension field"],["measure","Measure field"],["dataset","Table"],["model","Semantic model"]].map(([k,l])=><option key={k} value={k}>{l}</option>)}</CtxSel></div>
         <div style={{width:320}}><CtxLabel>Item</CtxLabel><CtxSel ariaLabel="Target item" value={valid?target.id:""} onChange={v=>setTarget({kind, id:v})}>
           <option value="">Select…</option>{(options[kind]||[]).map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</CtxSel></div>
       </div>
@@ -52986,7 +53003,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
     onToast && onToast(res.changes.length ? `${res.changes.length} change${res.changes.length===1?"":"s"} applied` : "No changes to apply","success");
   };
 
-  // A join is shared by every model whose datasets it connects, the same way a dataset
+  // A join is shared by every model whose tables it connects, the same way a table
   // is — so saving one here saves it everywhere, and removing one removes it.
   const saveJoin = (r) => {
     setStore(prev=>({...prev,
@@ -53019,12 +53036,12 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
       note:"Newly claimed. Differences against the certified definition have not been reviewed yet."}:v)}));
     setMapFor(null); onToast && onToast("Claimed. It stays flagged until someone compares the two definitions.","success"); };
   // One save path for both, because they are the same operation: a model is its
-  // identity, its datasets, its joins and where it publishes, whether or not it
+  // identity, its tables, its joins and where it publishes, whether or not it
   // existed a moment ago.
   const saveModel = ({isEdit, model, newEntities, joins, entityIds, newDims, newFacts, newMetrics}) => {
     setStore(prev=>{
       const keptIds = new Set(joins.map(j=>j.id));
-      // A join between two datasets this model no longer contains is not this model's
+      // A join between two tables this model no longer contains is not this model's
       // to remove — another model may be built on the same pair.
       const inScope = (r) => entityIds.includes(r.from) && entityIds.includes(r.to);
       return {...prev,
@@ -53046,7 +53063,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
     setMdlDrawer(null); setSelMdl(model.id); setTab("overview");
     if(isEdit){ onToast && onToast(`${model.name} updated`,"success"); return; }
     const nf = (newDims||[]).length + (newFacts||[]).length;
-    const bits = [`${newEntities.length} dataset${newEntities.length===1?"":"s"} derived`];
+    const bits = [`${newEntities.length} table${newEntities.length===1?"":"s"} derived`];
     if(joins.length) bits.push(`${joins.length} join${joins.length===1?"":"s"}`);
     if(nf) bits.push(`${nf} field${nf===1?"":"s"}`);
     if((newMetrics||[]).length) bits.push(`${newMetrics.length} metric${newMetrics.length===1?"":"s"}`);
@@ -53070,8 +53087,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
     const sync = mdl.sync || {enabled:false, targets:mdl.targets||[], frequency:"daily", onDrift:"notify"};
     const TABS = [{k:"overview",l:"Overview"},{k:"erd",l:"Relationships"},
                   {k:"definitions",l:`Definitions · ${mDims.length+mFacts.length+mMetrics.length}`},
-                  {k:"links",l:"Glossary links"},{k:"ontology",l:"Ontology"},{k:"versions",l:"Versions"},
-                  ...(_smai.settings.enabled ? [{k:"ai",l:"AI suggestions"}] : []),
+                  {k:"ontology",l:"Ontology"},{k:"kg",l:"Knowledge Graph"},
                   {k:"config",l:"Configuration"}];
     // A validation issue opens the place it is fixed.
     const goToIssue = (i) => {
@@ -53107,7 +53123,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
                   <SLStatusChip status={mdl.status}/>
                   {mdl.source && <SLSysChip system={mdl.source.platform}/>}
                   <span style={{fontSize:11,color:T.textMuted}}>{mdl.domain} · {mdl.owner}</span>
-                  <span style={{fontSize:11,color:T.textMuted}}>· {st.entities} dataset{st.entities===1?"":"s"} · {st.metrics} metric{st.metrics===1?"":"s"}</span>
+                  <span style={{fontSize:11,color:T.textMuted}}>· {st.entities} table{st.entities===1?"":"s"} · {st.metrics} metric{st.metrics===1?"":"s"}</span>
                   {st.disagree>0 && <span style={{fontSize:10.5,fontWeight:600,padding:"1px 7px",borderRadius:4,background:T.amberDim,color:T.amber,border:`1px solid ${T.amber}35`}}>{st.disagree} out of step</span>}
                 </div>
               </div>
@@ -53121,7 +53137,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
                   {mdlMenuOpen&&(
                     <div style={{position:"absolute",top:"calc(100% + 6px)",right:0,zIndex:500,width:300,background:T.bgSurface,border:`1px solid ${T.borderLight}`,borderRadius:12,boxShadow:"0 24px 56px rgba(15,23,42,.26), 0 4px 12px rgba(15,23,42,.12)",overflow:"hidden"}}>
                       {[
-                        {icon:"🖊️",label:"Edit Details",sub:"Name, owner, datasets, joins, fields, metrics",action:()=>{setMdlMenuOpen(false);startEdit();}},
+                        {icon:"🖊️",label:"Edit Details",sub:"Name, owner, tables, joins, fields, metrics",action:()=>{setMdlMenuOpen(false);startEdit();}},
                         {icon:"🎨",label:"Style",sub:"Change icon and colour",action:()=>{setMdlStyleOpen(true);setMdlMenuOpen(false);}},
                       ].map(item=>(
                         <button key={item.label} onClick={item.disabled?undefined:item.action} disabled={!!item.disabled}
@@ -53183,8 +53199,8 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
                   obj={{name:"semantic:"+mdl.id, label:mdl.name, kind:"Semantic model", owners:[mdl.owner].filter(Boolean), stewards:mdl.stewards||[]}}/>
 
                 <Card2 style={{marginBottom:16}}><div style={{padding:"14px 16px"}}>
-                  <SH title="What these datasets mean"
-                      sub="The business meaning behind each dataset, owned in the Glossary. Edit a concept there and every model realising it follows — there is one record, not a copy per model. Its synonyms compile into the generated artifacts, which is what makes a natural-language question resolve to a certified metric."/>
+                  <SH title="What these tables mean"
+                      sub="The business meaning behind each table, owned in the Glossary. Edit a concept there and every model realising it follows — there is one record, not a copy per model. Its synonyms compile into the generated artifacts, which is what makes a natural-language question resolve to a certified metric."/>
                   <div style={{display:"flex",flexDirection:"column",gap:8}}>
                     {mEnts.map(e=>{
                       const c = concepts.find(x=>x.id===e.concept);
@@ -53218,11 +53234,8 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
 
           <div style={{flex:1,overflowY:"auto",padding:"0 28px 28px",display:tab==="overview"?"none":"block"}}>
 
-            {tab==="links" && <CtxModelLinks mdl={mdl} onToast={onToast} onNav={onNav}/>}
-            {tab==="versions" && <CtxModelVersions mdl={mdl} onToast={onToast} onGoTo={goToIssue}/>}
-            {tab==="ontology" && <SLOntologyTab mdl={mdl} ents={mEnts} mets={mMetrics} onNav={onNav} onToast={onToast}/>}
-            {tab==="ai" && <SLAiTab mdl={mdl} ents={mEnts} rels={mRels} dims={mDims} facts={mFacts} mets={mMetrics}
-              setStore={setStore} onToast={onToast} onGoTo={goToIssue}/>}
+            {tab==="kg" && <KgObjectTab ids={[`model:${mdl.id}`]} name={mdl.name}/>}
+            {tab==="ontology" && <SLOntologyTab mdl={mdl} ents={mEnts} rels={mRels} mets={mMetrics} onNav={onNav}/>}
             {tab==="erd" && <>
               <SH title="Relationships"
                   sub="Datasets are what you count and the grain says what one row means. A metric can only be sliced by a dimension it can reach through these joins."/>
@@ -53252,7 +53265,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
                   const nFields = (odoc.datasets||[]).reduce((n,d)=>n+(d.fields||[]).length, 0);
                   const dialects = [...new Set((odoc.metrics||[]).flatMap(m=>m.expression.dialects.map(d=>d.dialect)))];
                   const carried = [
-                    ["datasets",      `${(odoc.datasets||[]).length} — one per dataset, bound to its physical source`],
+                    ["datasets",      `${(odoc.datasets||[]).length} — one per table, bound to its physical source`],
                     ["fields",        `${nFields} — keys, facts and dimensions, each an expression`],
                     ["relationships", `${(odoc.relationships||[]).length} — declared joins, many side to one side`],
                     ["metrics",       `${(odoc.metrics||[]).length} — written in ${dialects.length} dialect${dialects.length===1?"":"s"}: ${dialects.join(", ")||"none"}`],
@@ -53291,7 +53304,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
                       ))}
 
                       <div style={{display:"flex",gap:20,flexWrap:"wrap",padding:"11px 0 13px"}}>
-                        {[["Datasets",(odoc.datasets||[]).length],["Fields",nFields],
+                        {[["Tables",(odoc.datasets||[]).length],["Fields",nFields],
                           ["Joins",(odoc.relationships||[]).length],["Metrics",(odoc.metrics||[]).length]].map(([k,v])=>(
                           <div key={k} style={{display:"flex",alignItems:"baseline",gap:6}}>
                             <span style={{fontSize:17,fontWeight:700,color:v?T.text:T.textMuted,fontFamily:"'Geist Mono',monospace",lineHeight:1}}>{v}</span>
@@ -53312,7 +53325,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
                         <Btn ghost onClick={()=>{setYamlDraft(null);setYamlResult(null);}} disabled={yamlDraft===null}>Revert</Btn>
                         <span style={{fontSize:11.5,color:T.textMuted}}>
                           {yamlDraft===null
-                            ? "Edit this and apply, and the datasets, fields and metrics on the other tabs change with it."
+                            ? "Edit this and apply, and the tables, fields and metrics on the other tabs change with it."
                             : "Edited — not applied yet."}
                         </span>
                       </div>
@@ -53473,7 +53486,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
             })()}
 
             {tab==="definitions" && (()=>{
-              // Apache Ossie has datasets with FIELDS, and metrics. It has no separate
+              // Apache Ossie has tables with FIELDS, and metrics. It has no separate
               // fact — a measure is a field a metric aggregates, and a key is a field
               // named in the primary key. So this is one list of fields with the roles
               // each one plays, which is exactly what the model file says.
@@ -53669,7 +53682,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
                 You are about to permanently delete <span style={{fontWeight:700,color:T.text}}>"{mdlDelete.name}"</span>.
               </p>
               <p style={{fontSize:12.5,color:T.textMuted,lineHeight:1.65,margin:"0 0 20px"}}>
-                Its metrics go with it. The datasets and joins stay — they belong to the catalogue and other models may use them. Anything already published to a platform is not withdrawn.
+                Its metrics go with it. The tables and joins stay — they belong to the catalogue and other models may use them. Anything already published to a platform is not withdrawn.
               </p>
               <div style={{padding:"12px 14px",background:`${T.rose}08`,border:`1px solid ${T.rose}25`,borderRadius:9,fontSize:12.5,color:T.textSub,marginBottom:22}}>
                 ⚠️ This action is irreversible.
@@ -53771,7 +53784,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
                   </div>
                   <div style={{fontSize:11.5,color:T.textSub,lineHeight:1.55,marginBottom:12,minHeight:36}}>{m.desc}</div>
                   <div style={{display:"flex",gap:18,flexWrap:"wrap",alignItems:"baseline",paddingBottom:12,marginBottom:12,borderBottom:`1px solid ${T.border}`}}>
-                    {[["Datasets",st.entities],["Metrics",st.metrics],["Certified",st.certified]].map(([k,v])=>(
+                    {[["Tables",st.entities],["Metrics",st.metrics],["Certified",st.certified]].map(([k,v])=>(
                       <div key={k}>
                         <div style={{fontSize:17,fontWeight:700,color:T.text,fontFamily:"'Geist Mono',monospace",lineHeight:1}}>{v}</div>
                         <div style={{fontSize:10.5,color:T.textMuted,marginTop:3}}>{k}</div>
@@ -70283,21 +70296,21 @@ const aiAsk = (q, ctx) => {
     if(/\b(validat\w*|check|issues?|problems?)\b/.test(s)){
       const issues = SMAI.validateModel(parts, sctx);
       trace.push({name:"semantic.validate", args:{model:smModel.name}, rows:issues.length, ms:14});
-      push({kind:"text", text: issues.length ? `**${issues.length} issue${issues.length===1?"":"s"}** in ${smModel.name}. Fixes are one click in the model's **AI suggestions › Validation** tab.` : `No issues found in **${smModel.name}**.`});
+      push({kind:"text", text: issues.length ? `**${issues.length} issue${issues.length===1?"":"s"}** in ${smModel.name}. Fix them from the model's **Relationships** and **Definitions** tabs.` : `No issues found in **${smModel.name}**.`});
       issues.slice(0,6).forEach(i=>push({kind:"text", text:`**${i.severity}** · ${i.title} — ${i.explain}${i.fix?` *Fix: ${i.fix.label}.*`:""}`}));
       return R("semantic-validate", `${issues.length} issue${issues.length===1?"":"s"} · ${smModel.name}`);
     }
     if(/\btest questions?\b/.test(s)){
       const tq = SMAI.generateTestQuestions(parts, sctx, 6);
       trace.push({name:"semantic.tests", args:{model:smModel.name}, rows:tq.length, ms:11});
-      push({kind:"text", text:`**${tq.length} test questions** for ${smModel.name}, each with the SQL it should compile to. Save them as a test set from **AI suggestions › Test questions**.`});
+      push({kind:"text", text:`**${tq.length} test questions** for ${smModel.name}, each with the SQL it should compile to.`});
       tq.forEach(t=>push({kind:"text", text:`· ${t.q}`}));
       return R("semantic-tests", `${tq.length} test questions · ${smModel.name}`);
     }
     const sugs = SMAI.suggestMetrics(ents, parts.facts.map(f=>({entity:f.entity, column:f.column, role:"measure", defaultAgg:f.defaultAgg||"sum"})), sctx)
       .filter(m=>m.conf>=_smai.settings.minConfidence && !(m.duplicate && m.duplicate.kind==="exact" && m.duplicate.model===smModel.id));
     trace.push({name:"semantic.suggest", args:{model:smModel.name}, rows:sugs.length, ms:16});
-    push({kind:"text", text: sugs.length ? `**${sugs.length} metric${sugs.length===1?"":"s"}** people already compute on ${smModel.name}'s datasets but the model does not define. Add them from **AI suggestions**, or say *add metric <name> = sum of <column> to ${smModel.name}*.` : `Every metric observed on ${smModel.name}'s datasets is already defined.`});
+    push({kind:"text", text: sugs.length ? `**${sugs.length} metric${sugs.length===1?"":"s"}** people already compute on ${smModel.name}'s tables but the model does not define. Say *add metric <name> = sum of <column> to ${smModel.name}*.` : `Every metric observed on ${smModel.name}'s tables is already defined.`});
     sugs.slice(0,6).forEach(m=>push({kind:"text", text:`· **${m.name}** — ${slMetricLine(m)} · ${smaiPct(m.conf)} · ${m.why}${m.duplicate?` · similar to ${m.duplicate.name}`:""}`}));
     return R("semantic-suggest", `${sugs.length} suggested metric${sugs.length===1?"":"s"} · ${smModel.name}`);
   }

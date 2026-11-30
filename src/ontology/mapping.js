@@ -39,7 +39,7 @@ const compatible = (prop, colType) => {
   return a === "string";
 };
 
-export const KINDS = { dataset: "Dataset", table: "Catalog table", field: "Field", join: "Join", metric: "Metric" };
+export const KINDS = { dataset: "Model table", table: "Catalog table", field: "Field", join: "Join", metric: "Metric" };
 export const mappingsOf = (ont) => ont.mappings || [];
 export const datasetOf = (ont, classId) => mappingsOf(ont).find((m) => (m.kind === "dataset" || m.kind === "table") && m.classId === classId);
 // A class can be realised by several tables (Customer in the CRM and in the ERP).
@@ -75,7 +75,7 @@ export function suggestMappings(ont, ctx) {
     let best = null;
     ents.forEach((e) => {
       let s = 0; const ev = [];
-      if (c.termId && e.concept === c.termId) { s = 0.97; ev.push(`Dataset realises the glossary concept this class names`); }
+      if (c.termId && e.concept === c.termId) { s = 0.97; ev.push(`Table realises the glossary concept this class names`); }
       const names = [c.name, ...(c.synonyms || [])];
       const nm = Math.max(...names.map((n) => (norm(n) === norm(e.name) ? 1 : 0)));
       if (nm) { s = Math.max(s, 0.88); ev.push(`Same name: ${e.name}`); }

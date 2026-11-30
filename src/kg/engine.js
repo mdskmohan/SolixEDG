@@ -17,7 +17,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const NODE_TYPES = {
-  asset:   { l: "Data asset",      c: "#2563eb" },
+  asset:   { l: "Table",           c: "#2563eb" },
   column:  { l: "Column",          c: "#64748b" },
   term:    { l: "Glossary term",   c: "#0d9488" },
   tag:     { l: "Classification",  c: "#e11d48" },
@@ -64,6 +64,7 @@ export const EDGE_TYPES = {
   realised_by:  { l: "realised by" },
   stored_in:    { l: "stored in" },
   measures:     { l: "measures" },
+  realises:     { l: "realises" },
   routes:       { l: "routes" },
   calls:        { l: "calls" },
   reads:        { l: "reads" },
@@ -160,12 +161,23 @@ export function buildMetadataGraph(input, opts = {}) {
   // semantic models: model → assets it uses; metrics computed from columns; joins between assets
   const sl = input.semantic || {};
   const entTable = new Map((sl.entities || []).map((e) => [e.id, e.table]));
-  const ensureTable = (t) => { if (!t) return null; const id = nid.asset(t); if (!nodes.has(id)) node(id, "asset", t, { assetType: "Dataset" }); return id; };
+  // A semantic model is built on tables: it is called a table here, as everywhere else.
+  const ensureTable = (t) => { if (!t) return null; const id = nid.asset(t); if (!nodes.has(id)) node(id, "asset", t, { assetType: "Table" }); return id; };
+  const modelTables = new Map();
   (sl.models || []).forEach((m) => {
     node(nid.model(m.id), "model", m.name, { domain: m.domain });
-    (m.entityIds || []).forEach((eid) => { const a = ensureTable(entTable.get(eid)); if (a) edge(nid.model(m.id), a, "uses"); });
+    const ts = (m.entityIds || []).map((eid) => entTable.get(eid)).filter(Boolean); modelTables.set(m.id, ts);
+    ts.forEach((t) => { const a = ensureTable(t); if (a) edge(nid.model(m.id), a, "uses"); });
+    // its fields: the columns it uses as dimensions and measures
+    [...(sl.dims || []).map((f) => [f, "dimension"]), ...(sl.facts || []).map((f) => [f, "measure"])].forEach(([f, role]) => {
+      if (!(m.entityIds || []).includes(f.entity) || !f.column) return;
+      const cid = nid.column(entTable.get(f.entity), f.column);
+      if (nodes.has(cid)) edge(nid.model(m.id), cid, "uses", { label: `${role} · ${f.name || f.column}` });
+    });
   });
-  (sl.rels || []).forEach((j) => { const a = ensureTable(entTable.get(j.from)), b = ensureTable(entTable.get(j.to)); if (a && b) edge(a, b, "joins", { label: `${(j.fromKeys || [j.fromKey]).join("+")} = ${(j.toKeys || [j.toKey]).join("+")}` }); });
+  (sl.rels || []).forEach((j) => { const a = ensureTable(entTable.get(j.from)), b = ensureTable(entTable.get(j.to));
+    const by = (sl.models || []).filter((m) => (m.entityIds || []).includes(j.from) && (m.entityIds || []).includes(j.to)).map((m) => m.name);
+    if (a && b) edge(a, b, "joins", { label: `${(j.fromKeys || [j.fromKey]).join("+")} = ${(j.toKeys || [j.toKey]).join("+")}${by.length ? ` · ${by.join(", ")}` : ""}` }); });
   (sl.metrics || []).forEach((m) => {
     node(nid.metric(m.id), "metric", m.name, { model: m.model });
     if (m.model) edge(nid.metric(m.id), nid.model(m.model), "uses");
@@ -183,7 +195,12 @@ export function buildMetadataGraph(input, opts = {}) {
       if (c.termId && nodes.has(nid.term(c.termId))) edge(cid, nid.term(c.termId), "described_by");
     });
     (o.classes || []).forEach((c) => { if (c.parent) edge(nid.class(o.id, c.id), nid.class(o.id, c.parent), "is_a"); });
-    (o.rels || []).forEach((r) => edge(nid.class(o.id, r.from), nid.class(o.id, r.to), "relates", { label: r.name }));
+    // A relationship names the columns or the join that back it in the data.
+    const backing = (r) => { const ms = (o.mappings || []).filter((m) => m.relId === r.id);
+      const rf = ms.find((m) => m.kind === "relfield" && m.target.table && m.target.column); if (rf) return `${rf.target.table}.${rf.target.column}`;
+      const jm = ms.find((m) => m.kind === "join"); const j = jm && (sl.rels || []).find((x) => x.id === jm.target.joinId);
+      return j ? `${entTable.get(j.from) || "?"}.${(j.fromKeys || [j.fromKey]).join("+")} = ${entTable.get(j.to) || "?"}.${(j.toKeys || [j.toKey]).join("+")}` : ""; };
+    (o.rels || []).forEach((r) => { const b = backing(r); edge(nid.class(o.id, r.from), nid.class(o.id, r.to), "relates", { label: b ? `${r.name} · ${b}` : r.name }); });
     (o.mappings || []).forEach((m) => {
       const cid = nid.class(o.id, m.classId);
       if (m.kind === "dataset" || m.kind === "table") { const t = m.kind === "table" ? m.target.table : entTable.get(m.target.entityId); const a = ensureTable(t); if (a) edge(cid, a, "realised_by"); }
@@ -191,6 +208,11 @@ export function buildMetadataGraph(input, opts = {}) {
         const p = ((o.classes || []).find((c) => c.id === m.classId) || { props: [] }).props.find((x) => x.id === m.propId);
         edge(cid, col, "stored_in", { label: p ? p.name : m.target.column }); } }
       if (m.kind === "metric" && nodes.has(nid.metric(m.target.metricId))) edge(nid.metric(m.target.metricId), cid, "measures");
+    });
+    // A semantic model realises every class one of its tables realises.
+    (o.mappings || []).filter((m) => m.kind === "dataset" || m.kind === "table").forEach((m) => {
+      const t = m.kind === "table" ? m.target.table : entTable.get(m.target.entityId);
+      modelTables.forEach((ts, mid) => { if (ts.includes(t)) edge(nid.model(mid), nid.class(o.id, m.classId), "realises", { label: t }); });
     });
   });
 

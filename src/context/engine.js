@@ -136,7 +136,7 @@ export const LINK_KINDS = {
   metric:  { coll: "metrics",  field: "termId",  allowed: ["Metric", "Term", "Dimension", "Concept"], l: "Metric" },
   field:   { coll: "dims",     field: "termId",  allowed: ["Dimension", "Term", "Metric", "Concept"], l: "Field" },
   measure: { coll: "facts",    field: "termId",  allowed: ["Metric", "Term", "Dimension", "Concept"], l: "Field" },
-  dataset: { coll: "entities", field: "concept", allowed: ["Concept", "Term", "Metric", "Dimension"], l: "Dataset" },
+  dataset: { coll: "entities", field: "concept", allowed: ["Concept", "Term", "Metric", "Dimension"], l: "Table" },
 };
 
 export function elementOf(sl, kind, id) {
@@ -829,7 +829,7 @@ export function termDependencies(world, termId) {
 // Nodes and edges for the Ontology Explorer, from stored records only.
 export const NODE_KINDS = {
   Concept:   { l: "Concept",   col: 3 }, Metric: { l: "Metric term", col: 3 }, Dimension: { l: "Dimension term", col: 3 }, Term: { l: "Term", col: 3 },
-  metric:    { l: "Model metric", col: 2 }, field: { l: "Model field", col: 2 }, dataset: { l: "Dataset", col: 1 }, model: { l: "Semantic model", col: 0 },
+  metric:    { l: "Model metric", col: 2 }, field: { l: "Model field", col: 2 }, dataset: { l: "Table", col: 1 }, model: { l: "Semantic model", col: 0 },
 };
 
 export function buildGraph(world, persona) {

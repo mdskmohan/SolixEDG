@@ -5,6 +5,11 @@ import * as M from "../src/ontology/metadata.js";
 import { exampleOntologies, EXAMPLE_TABLES } from "../src/ontology/examples.js";
 
 const S = Object.fromEntries(EXAMPLE_TABLES.map((t) => [t.name, t.cols]));
+// Warehouse tables the semantic models are built on, which the examples also map (as in the app's catalog).
+const wc = (name, type, extra = {}) => ({ name, type, pii: false, nullable: true, pk: false, ...extra });
+S.orders = [wc("order_id", "BIGINT", { pk: true, nullable: false }), wc("customer_id", "BIGINT"), wc("amount", "DECIMAL(12,2)"), wc("status", "ENUM")];
+S.products = [wc("product_id", "BIGINT", { pk: true, nullable: false }), wc("sku", "VARCHAR"), wc("product_name", "VARCHAR"), wc("category_id", "BIGINT"), wc("list_price", "DECIMAL(10,2)")];
+S.product_categories = [wc("category_id", "BIGINT", { pk: true, nullable: false }), wc("category_name", "VARCHAR")];
 const ctx = { tableOf: (m) => m.target.table, assetOf: (t) => (S[t] ? { id: t, name: t } : null), columnsOf: (t) => S[t] || [] };
 const [o2c, p2p, prod] = exampleOntologies();
 
