@@ -1820,7 +1820,7 @@ const AI_USE_SRC = {
 const AI_NATIVE_GW = "solix-ai-gateway";
 const AI_GATEWAY_META = {
   "solix-ai-gateway":{native:true, vendor:"Solix AI Gateway", core:"agentgateway · Apache 2.0", version:"1.0.0", env:"Production",
-    endpoint:"https://agents.corp.local/mcp", controlPlane:"Solix EDG", traffic:"MCP tool calls",
+    endpoint:"https://agents.corp.local/mcp", controlPlane:"Solix EDG", traffic:"Model, MCP and A2A",
     telemetry:"Every call decided and logged", window:"Last 7 days", synced:"Live"},
   "agentgateway-prod":{native:false, vendor:"agentgateway", version:"0.9.2", env:"Production", endpoint:"https://ai-gw.corp.local",
     telemetry:"OpenTelemetry GenAI traces", window:"Last 7 days", synced:"2026-11-23 06:00",
@@ -31261,6 +31261,8 @@ const AgentStatusPill = ({s})=>{ const c = {Approved:"#16a34a","In Review":"#d97
   return <span style={{fontSize:10.5,fontWeight:700,color:c,background:`${c}12`,border:`1px solid ${c}40`,borderRadius:4,padding:"1px 7px",whiteSpace:"nowrap"}}>{s}</span>; };
 const AgentsView = ({onAsset, onToast})=>{
   const gw = useAigw();
+  useAgentsVer();
+  const [regOpen, setRegOpen] = useState(false);
   const [tab, setTab] = useState("agents");
   const [q, setQ] = useState("");
   const [fOwner, setFOwner] = useState("");
@@ -31314,6 +31316,7 @@ const AgentsView = ({onAsset, onToast})=>{
 
         {tab==="agents"&&<div style={{display:"flex",flexDirection:"column",gap:12}}>
           <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+            <Btn variant="primary" icon={Ic.plus(12)} onClick={()=>setRegOpen(true)}>Register agent</Btn>
             <div style={{flex:1,minWidth:220}}><Input2 placeholder="Search agents" value={q} onChange={e=>setQ(e.target.value)} icon={Ic.search(12)}/></div>
             <div style={fieldW}><SLSelect value={fOwner} onChange={e=>setFOwner(e.target.value)} placeholder="All owners" options={[...owners.map(o=>({v:o,l:o})),{v:"__none",l:"Unowned"}]}/></div>
             <div style={fieldW}><SLSelect value={fDomain} onChange={e=>setFDomain(e.target.value)} placeholder="All domains" options={domains}/></div>
@@ -31397,7 +31400,8 @@ const AgentsView = ({onAsset, onToast})=>{
             </tr>); })}
         </AiTable>}
 
-        {tab==="gateways"&&<AiTable cols={["Gateway","Vendor","Environment","Endpoint","Agents","MCP servers","Synced"]}>
+        {regOpen&&<RegisterAgentDrawer onClose={()=>setRegOpen(false)} onToast={onToast} onAsset={onAsset}/>}
+        {tab==="gateways"&&<AiTable cols={["Gateway","Vendor","Environment","Endpoint","Agents","MCP servers","Synced",""]}>
           {gateways.map(a=>{ const m = AI_GATEWAY_META[a.name]||{}; return (
             <tr key={a.id} style={aiTr}>
               <td style={akgTd}><span style={{display:"inline-flex",gap:6,alignItems:"center"}}><AiLink name={a.name} ai onAsset={onAsset}/>{m.native&&<AiNativePill/>}</span></td>
@@ -31406,10 +31410,806 @@ const AgentsView = ({onAsset, onToast})=>{
               <td style={akgTd}>{Object.keys(AGENT_META).filter(x=>AGENT_META[x].gateway===a.name).length}</td>
               <td style={akgTd}>{Object.keys(MCP_SERVER_META).filter(x=>MCP_SERVER_META[x].gateway===a.name).length}</td>
               <td style={akgTd}>{m.synced}</td>
+              <td style={{...akgTd,textAlign:"right",whiteSpace:"nowrap"}}>{m.native&&<Btn small onClick={()=>onAsset({...a,_tab:"gwconfig"})}>Configure</Btn>}</td>
             </tr>); })}
         </AiTable>}
       </div>
     </div>
+  );
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SOLIX AI GATEWAY · CONFIGURATION
+// Same resource model as agentgateway: binds (ports) → listeners (protocol, hostname,
+// TLS) → routes (matches + policies) → backends. The backend type decides what the
+// traffic is: an `ai` backend is LLM traffic, an `mcp` backend is MCP traffic, a route
+// with the `a2a` policy is agent-to-agent traffic, and a host or service backend is plain
+// HTTP. Who the caller is (which agent) is decided separately, from the verified
+// workload identity on the request, never from the traffic itself.
+// EDG holds the draft, validates it, and publishes immutable revisions to the replicas.
+// ═══════════════════════════════════════════════════════════════════════════
+const SGW_KIND = {
+  llm: {l:"LLM",  c:"#7c3aed", unit:"requests"},
+  mcp: {l:"MCP",  c:"#2563eb", unit:"tool calls"},
+  a2a: {l:"A2A",  c:"#0d9488", unit:"interactions"},
+  http:{l:"HTTP", c:"#64748b", unit:"requests"},
+};
+const SGW_PROVIDERS = [
+  {v:"openAI", l:"OpenAI"}, {v:"anthropic", l:"Anthropic"}, {v:"gemini", l:"Gemini"},
+  {v:"vertex", l:"Vertex AI"}, {v:"bedrock", l:"Amazon Bedrock"}, {v:"azureOpenAI", l:"Azure OpenAI"},
+];
+const SGW_MCP_TRANSPORTS = [
+  {v:"mcp", l:"Streamable HTTP"}, {v:"sse", l:"SSE"}, {v:"stdio", l:"stdio"}, {v:"openapi", l:"OpenAPI"},
+];
+const SGW_BACKEND_TYPES = [
+  {v:"ai", l:"AI · LLM provider"}, {v:"mcp", l:"MCP"}, {v:"host", l:"Host"}, {v:"service", l:"Service"},
+];
+const SGW_SECRETS = ["secret://llm/openai-key","secret://llm/anthropic-key","secret://llm/bedrock-role",
+  "secret://gateway/tls-agents","secret://gateway/tls-llm","secret://gateway/tls-a2a",
+  "secret://mcp/snowflake-oauth","secret://mcp/oracle-hr-oauth","secret://mcp/claims-token"];
+const SGW_IDP = {issuer:"https://idp.corp.local", audience:"solix-ai-gateway", jwks:"https://idp.corp.local/.well-known/jwks.json"};
+const sgwJwt = () => ({mode:"strict", issuer:SGW_IDP.issuer, audiences:SGW_IDP.audience, jwks:SGW_IDP.jwks});
+const sgwRoute = (name, path, backend, policies={}, method="") =>
+  ({name, matches:[{path:{kind:"pathPrefix", value:path}, method}], backends:[backend],
+    policies:{jwtAuth:sgwJwt(), retry:{attempts:1}, timeout:{requestTimeout:"60s"}, ...policies}});
+const SGW_SEED = {binds:[
+  {port:443, listeners:[
+    {name:"llm-https", protocol:"HTTPS", hostname:"llm.agents.corp.local", tls:"secret://gateway/tls-llm", routes:[
+      sgwRoute("openai-chat", "/v1/chat/completions", {ai:{name:"openai", provider:"openAI", model:"gpt-4o"}},
+        {backendAuth:{kind:"key", secret:"secret://llm/openai-key"}, localRateLimit:{type:"tokens", maxTokens:200000, fillInterval:"60s"}, timeout:{requestTimeout:"120s"}}, "POST"),
+      sgwRoute("anthropic-messages", "/v1/messages", {ai:{name:"anthropic", provider:"anthropic", model:"claude-sonnet-5-5"}},
+        {backendAuth:{kind:"key", secret:"secret://llm/anthropic-key"}, timeout:{requestTimeout:"120s"}}, "POST"),
+    ]},
+    {name:"mcp-https", protocol:"HTTPS", hostname:"agents.corp.local", tls:"secret://gateway/tls-agents", routes:[
+      sgwRoute("snowflake-mcp", "/mcp/snowflake", {mcp:{targets:[{name:"snowflake", kind:"mcp", host:"https://snowflake-mcp.corp.local/mcp"}]}},
+        {backendAuth:{kind:"passthrough"}, mcpAuthorization:{rules:"mcp.tool.name in ['run_sql', 'query_semantic_view']"}}),
+      sgwRoute("oracle-hr-mcp", "/mcp/oracle-hr", {mcp:{targets:[{name:"oracle-hr", kind:"mcp", host:"https://hr-mcp.corp.local/mcp"}]}},
+        {backendAuth:{kind:"key", secret:"secret://mcp/oracle-hr-oauth"}}),
+      sgwRoute("claims-tools", "/mcp/claims", {mcp:{targets:[{name:"claims-mcp", kind:"mcp", host:"https://claims-mcp.corp.local/mcp"}]}},
+        {backendAuth:{kind:"key", secret:"secret://mcp/claims-token"}}),
+    ]},
+    {name:"a2a-https", protocol:"HTTPS", hostname:"a2a.agents.corp.local", tls:"secret://gateway/tls-a2a", routes:[
+      sgwRoute("claims-review-a2a", "/a2a/claims-review", {host:"claims-review.corp.local:8443"}, {a2a:{}}),
+    ]},
+  ]},
+  {port:8080, listeners:[
+    {name:"internal-http", protocol:"HTTP", hostname:"*", tls:"", routes:[
+      sgwRoute("status-passthrough", "/status", {host:"status-svc.corp.local:8080"}, {jwtAuth:undefined}, "GET"),
+    ]},
+  ]},
+]};
+const sgwClone = x => JSON.parse(JSON.stringify(x));
+// What a route carries, from its backend and policies - exactly how agentgateway decides
+// which protocol handling to apply.
+const sgwKind = r => { const b = (r.backends||[])[0]||{};
+  if(b.ai) return "llm"; if(b.mcp) return "mcp"; if(r.policies&&r.policies.a2a) return "a2a"; return "http"; };
+const sgwBackendType = b => b.ai ? "ai" : b.mcp ? "mcp" : b.service ? "service" : "host";
+const sgwBackendSummary = b => b.ai ? `${(SGW_PROVIDERS.find(p=>p.v===b.ai.provider)||{}).l||b.ai.provider} · ${b.ai.model||"—"}`
+  : b.mcp ? b.mcp.targets.map(t=>`${t.name} · ${(SGW_MCP_TRANSPORTS.find(x=>x.v===t.kind)||{}).l}`).join(", ")
+  : b.service ? `${b.service.name}:${b.service.port}` : (b.host||"—");
+const sgwMatchSummary = m => `${m.method?m.method+" ":""}${m.path.kind==="exact"?"=":m.path.kind==="regex"?"~":""}${m.path.value}${m.path.kind==="pathPrefix"?"*":""}`;
+const SGW_POLICY_LABEL = {jwtAuth:"JWT auth", backendAuth:"Backend auth", mcpAuthorization:"MCP authorization", authorization:"HTTP authorization",
+  a2a:"A2A", localRateLimit:"Rate limit", timeout:"Timeout", retry:"Retry", cors:"CORS", promptGuard:"Prompt guard"};
+const sgwPolicyNames = p => Object.keys(p||{}).filter(k=>p[k]!==undefined&&p[k]!==null);
+const sgwAllRoutes = cfg => cfg.binds.flatMap(b=>b.listeners.flatMap(l=>l.routes.map(r=>({...r, port:b.port, listener:l.name, hostname:l.hostname, protocol:l.protocol}))));
+
+let _sgw = {
+  revision:12, applied:sgwClone(SGW_SEED), draft:null, validation:null,
+  revisions:[
+    {rev:12, at:"2026-11-29 16:20", by:"james.oh", summary:"Added claims-tools and claims-review-a2a routes", cfg:sgwClone(SGW_SEED)},
+    {rev:11, at:"2026-11-21 10:05", by:"james.oh", summary:"Token rate limit on openai-chat", cfg:sgwClone(SGW_SEED)},
+    {rev:10, at:"2026-11-14 09:30", by:"maya.chen", summary:"Initial LLM and MCP listeners", cfg:sgwClone(SGW_SEED)},
+  ],
+  replicas:[
+    {id:"sgw-use1-a", region:"us-east-1", desired:12, applied:12, state:"Applied", heartbeat:"12s ago", lastEvent:"14s ago", gap:null},
+    {id:"sgw-use1-b", region:"us-east-1", desired:12, applied:12, state:"Applied", heartbeat:"9s ago",  lastEvent:"21s ago", gap:null},
+    {id:"sgw-euw1-a", region:"eu-west-1", desired:12, applied:12, state:"Disconnected", heartbeat:"14 min ago", lastEvent:"16 min ago", gap:"09:12–09:26 · 1,240 events buffered"},
+  ],
+  traffic:[], // synthetic test events added from the Playground
+};
+const _sgwSubs = new Set();
+const sgwSet = fn => { _sgw = fn(_sgw); _sgwSubs.forEach(f=>f()); };
+const useSgw = () => { const [,f] = useState(0); useEffect(()=>{ const s=()=>f(x=>x+1); _sgwSubs.add(s); return ()=>_sgwSubs.delete(s); },[]); return _sgw; };
+const sgwCfg = s => s.draft || s.applied;
+const sgwEdit = fn => sgwSet(s=>{ const d = sgwClone(s.draft||s.applied); fn(d); return {...s, draft:d, validation:null}; });
+
+// Draft validation: overlapping routes, TLS, secret access, MCP targets, destination reachability.
+const sgwValidate = cfg => {
+  const errors = [], warnings = [], reach = {};
+  const ports = new Set();
+  cfg.binds.forEach(b=>{
+    if(ports.has(b.port)) errors.push({at:`:${b.port}`, msg:"Port bound twice"}); ports.add(b.port);
+    const hosts = {};
+    b.listeners.forEach(l=>{
+      if(!l.name) errors.push({at:`:${b.port}`, msg:"Listener has no name"});
+      if((l.protocol==="HTTPS"||l.protocol==="TLS") && !l.tls) errors.push({at:l.name, msg:`${l.protocol} listener has no TLS certificate`});
+      if(l.tls && !SGW_SECRETS.includes(l.tls)) errors.push({at:l.name, msg:`Secret not accessible · ${l.tls}`});
+      if(hosts[l.hostname]) errors.push({at:l.name, msg:`Hostname ${l.hostname} already used by ${hosts[l.hostname]} on :${b.port}`}); hosts[l.hostname]=l.name;
+      const seen = {};
+      l.routes.forEach(r=>{
+        const m = r.matches[0], key = `${m.method||"*"} ${m.path.kind} ${m.path.value}`;
+        if(seen[key]) errors.push({at:r.name, msg:`Overlaps route ${seen[key]} · ${sgwMatchSummary(m)}`}); seen[key]=r.name;
+        if(!m.path.value) errors.push({at:r.name, msg:"Match has no path"});
+        const be = r.backends[0]||{};
+        if(be.ai){ if(!be.ai.model) errors.push({at:r.name, msg:"AI backend has no model"});
+          const ba = r.policies.backendAuth;
+          if(!ba || (ba.kind==="key" && !ba.secret)) errors.push({at:r.name, msg:"AI backend needs backend auth"}); }
+        if(be.mcp){ if(be.mcp.targets.length!==1) errors.push({at:r.name, msg:`One MCP server per route · ${be.mcp.targets.length} targets`});
+          be.mcp.targets.forEach(t=>{ if(t.kind==="stdio" ? !t.cmd : !t.host) errors.push({at:r.name, msg:`Target ${t.name||"(unnamed)"} has no ${t.kind==="stdio"?"command":"host"}`}); }); }
+        if(!be.ai && !be.mcp && !(be.host||be.service)) errors.push({at:r.name, msg:"Backend has no host"});
+        const ba = r.policies.backendAuth;
+        if(ba && ba.kind==="key" && ba.secret && !SGW_SECRETS.includes(ba.secret)) errors.push({at:r.name, msg:`Secret not accessible · ${ba.secret}`});
+        if(!r.policies.jwtAuth && sgwKind(r)!=="http") warnings.push({at:r.name, msg:"No JWT auth: callers cannot be attributed to an agent"});
+        if(r.policies.mcpAuthorization && sgwKind(r)!=="mcp") warnings.push({at:r.name, msg:"MCP authorization on a non-MCP route has no effect"});
+        reach[r.name] = /unreachable|invalid/.test(JSON.stringify(be)) ? "Unreachable" : "Reachable";
+        if(reach[r.name]==="Unreachable") errors.push({at:r.name, msg:"Destination unreachable from the gateway"});
+      });
+    });
+  });
+  return {ok:!errors.length, errors, warnings, reach, at:"just now"};
+};
+
+// The draft as agentgateway YAML.
+const sgwYaml = cfg => {
+  const L = []; const p = (n,s) => L.push(" ".repeat(n)+s);
+  L.push("binds:");
+  cfg.binds.forEach(b=>{
+    p(0,`- port: ${b.port}`); p(2,"listeners:");
+    b.listeners.forEach(l=>{
+      p(2,`- name: ${l.name}`); p(4,`protocol: ${l.protocol}`); p(4,`hostname: "${l.hostname}"`);
+      if(l.tls){ p(4,"tls:"); p(6,`cert: ${l.tls}/cert`); p(6,`key: ${l.tls}/key`); }
+      p(4,"routes:");
+      l.routes.forEach(r=>{
+        const m = r.matches[0];
+        p(4,`- name: ${r.name}`); p(6,"matches:"); p(6,"- path:"); p(10,`${m.path.kind}: ${m.path.value}`);
+        if(m.method) p(8,`method: ${m.method}`);
+        const pol = r.policies, ks = sgwPolicyNames(pol);
+        if(ks.length){ p(6,"policies:");
+          ks.forEach(k=>{ const v = pol[k];
+            if(k==="jwtAuth"){ p(8,"jwtAuth:"); p(10,`mode: ${v.mode}`); p(10,`issuer: ${v.issuer}`); p(10,`audiences: [${v.audiences}]`); p(10,"jwks:"); p(12,`url: ${v.jwks}`); }
+            else if(k==="backendAuth"){ p(8,"backendAuth:"); v.kind==="passthrough" ? p(10,"passthrough: {}") : p(10,`key: ${v.secret}`); }
+            else if(k==="mcpAuthorization"||k==="authorization"){ p(8,`${k}:`); p(10,"rules:"); p(10,`- ${v.rules}`); }
+            else if(k==="a2a") p(8,"a2a: {}");
+            else if(k==="localRateLimit"){ p(8,"localRateLimit:"); p(8,`- maxTokens: ${v.maxTokens}`); p(10,`tokensPerFill: ${v.maxTokens}`); p(10,`fillInterval: ${v.fillInterval}`); p(10,`type: ${v.type}`); }
+            else if(k==="timeout"){ p(8,"timeout:"); p(10,`requestTimeout: ${v.requestTimeout}`); }
+            else if(k==="retry"){ p(8,"retry:"); p(10,`attempts: ${v.attempts}`); }
+            else if(k==="cors"){ p(8,"cors:"); p(10,`allowOrigins: [${v.allowOrigins}]`); }
+            else if(k==="promptGuard"){ p(8,"ai:"); p(10,"promptGuard:"); p(12,"request:"); p(14,"- regex:"); p(18,"builtins: [email, ssn, creditCard]"); p(16,"action: reject"); }
+          }); }
+        p(6,"backends:");
+        const be = r.backends[0]||{};
+        if(be.ai){ p(6,"- ai:"); p(10,`name: ${be.ai.name}`); p(10,"provider:"); p(12,`${be.ai.provider}:`); p(14,`model: ${be.ai.model}`);
+          if(be.ai.hostOverride) p(10,`hostOverride: ${be.ai.hostOverride}`); }
+        else if(be.mcp){ p(6,"- mcp:"); p(10,"targets:");
+          be.mcp.targets.forEach(t=>{ p(10,`- name: ${t.name}`);
+            if(t.kind==="stdio"){ p(12,"stdio:"); p(14,`cmd: ${t.cmd}`); if(t.args) p(14,`args: [${t.args}]`); }
+            else if(t.kind==="openapi"){ p(12,"openapi:"); p(14,`host: ${t.host}`); p(14,"schema:"); p(16,`url: ${t.schema||t.host+"/openapi.json"}`); }
+            else { p(12,`${t.kind}:`); p(14,`host: ${t.host}`); } }); }
+        else if(be.service){ p(6,"- service:"); p(10,`name: ${be.service.name}`); p(10,`port: ${be.service.port}`); }
+        else p(6,`- host: ${be.host}`);
+      });
+    });
+  });
+  return L.join("\n");
+};
+
+const SgwKindPill = ({k})=>{ const m = SGW_KIND[k];
+  return <span style={{fontSize:10.5,fontWeight:700,color:m.c,background:`${m.c}12`,border:`1px solid ${m.c}40`,borderRadius:4,padding:"1px 7px",whiteSpace:"nowrap"}}>{m.l}</span>; };
+const SgwChip = ({children})=>(
+  <span style={{fontSize:10.5,color:T.textSub,background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:4,padding:"1px 6px",whiteSpace:"nowrap",display:"inline-block",margin:"0 4px 3px 0"}}>{children}</span>);
+const sgwIn = (v, set, ph, mono) => <input value={v??""} onChange={e=>set(e.target.value)} placeholder={ph} style={{...ctxFieldStyle(),...(mono?{fontFamily:"'Geist Mono',monospace",fontSize:12}:{})}}/>;
+const SgwGrid = ({children, cols=2})=><div style={{display:"grid",gridTemplateColumns:`repeat(${cols},1fr)`,gap:"0 12px"}}>{children}</div>;
+const SgwIconBtn = ({icon, onClick, title})=>(
+  <button onClick={onClick} title={title} aria-label={title} style={{background:"none",border:"none",cursor:"pointer",color:T.textMuted,display:"inline-flex",padding:3}}>{icon}</button>);
+
+// Wide drawer with a section rail, for multi-part editors.
+const SgwRailDrawer = ({title, sub, sections, cur, setCur, onClose, footer, children, width=760})=>(
+  <><div onClick={onClose} style={{position:"fixed",inset:0,background:"rgba(0,0,0,.25)",zIndex:1100}}/>
+    <div role="dialog" aria-label={title} className="slideInRight" style={{position:"fixed",top:0,right:0,bottom:0,width,maxWidth:"100vw",background:T.bgSurface,borderLeft:`1px solid ${T.border}`,zIndex:1101,display:"flex",flexDirection:"column",boxShadow:"-8px 0 32px rgba(0,0,0,.18)"}}>
+      <div style={{padding:"16px 20px",borderBottom:`1px solid ${T.border}`,display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:12}}>
+        <div><div style={{fontSize:15,fontWeight:700,color:T.text}}>{title}</div>{sub&&<div style={{fontSize:11,color:T.textMuted,marginTop:2}}>{sub}</div>}</div>
+        <button aria-label="Close" onClick={onClose} style={{background:"none",border:"none",color:T.textMuted,cursor:"pointer",display:"flex"}}>{Ic.x(14)}</button>
+      </div>
+      <div style={{flex:1,display:"flex",minHeight:0}}>
+        <div style={{width:180,flexShrink:0,borderRight:`1px solid ${T.border}`,padding:"12px 8px",background:T.bg,display:"flex",flexDirection:"column",gap:2}}>
+          {sections.map((s,i)=>(
+            <button key={s} onClick={()=>setCur(i)} style={{textAlign:"left",padding:"8px 10px",borderRadius:7,border:`1px solid ${i===cur?T.border:"transparent"}`,background:i===cur?T.bgSurface:"transparent",
+              color:i===cur?T.text:T.textMuted,fontWeight:i===cur?700:500,fontSize:12.5,cursor:"pointer",fontFamily:"inherit",display:"flex",gap:8,alignItems:"center"}}>
+              <span style={{width:18,height:18,borderRadius:"50%",fontSize:10,fontWeight:700,display:"inline-flex",alignItems:"center",justifyContent:"center",background:i<cur?T.accent:T.bgElevated,color:i<cur?"#fff":T.textMuted,border:`1px solid ${i<cur?T.accent:T.border}`}}>{i+1}</span>{s}
+            </button>))}
+        </div>
+        <div style={{flex:1,overflowY:"auto",padding:"18px 22px"}}>{children}</div>
+      </div>
+      <div style={{padding:"12px 20px",borderTop:`1px solid ${T.border}`,display:"flex",gap:8,justifyContent:"flex-end"}}>{footer}</div>
+    </div>
+  </>
+);
+
+// ── Listener editor: bind port, name, protocol, hostname, TLS.
+const SgwListenerDrawer = ({init, onClose, onToast})=>{
+  const s = useSgw(); const cfg = sgwCfg(s);
+  const isNew = !init;
+  const [d, setD] = useState(init ? {...init.l, port:String(init.port)} : {port:"443", name:"", protocol:"HTTPS", hostname:"", tls:""});
+  const up = k => v => setD(x=>({...x,[k]:v}));
+  const taken = cfg.binds.some(b=>b.listeners.some(l=>l.name===d.name && !(init && init.l.name===l.name)));
+  const err = !d.name.trim() ? "Enter a name" : taken ? "A listener with this name exists" : !/^\d+$/.test(d.port) ? "Enter a port" : !d.hostname.trim() ? "Enter a hostname" : null;
+  const save = () => {
+    sgwEdit(c=>{
+      let l;
+      if(init){ const b = c.binds.find(b=>b.port===init.port); const i = b.listeners.findIndex(x=>x.name===init.l.name); l = b.listeners.splice(i,1)[0];
+        if(!b.listeners.length) c.binds = c.binds.filter(x=>x!==b); }
+      l = {...(l||{routes:[]}), name:d.name.trim(), protocol:d.protocol, hostname:d.hostname.trim(), tls:d.protocol==="HTTP"||d.protocol==="TCP"?"":d.tls};
+      let b = c.binds.find(b=>b.port===Number(d.port));
+      if(!b){ b = {port:Number(d.port), listeners:[]}; c.binds.push(b); c.binds.sort((a,b)=>a.port-b.port); }
+      b.listeners.push(l);
+    });
+    onToast&&onToast(`${isNew?"Listener added":"Listener saved"} to draft`,"success"); onClose();
+  };
+  return (
+    <CtxDrawer title={isNew?"Add listener":`Edit ${init.l.name}`} sub="Draft · publish to apply" onClose={onClose} width={480}
+      footer={<><Btn ghost onClick={onClose}>Cancel</Btn><Btn variant="primary" disabled={!!err} title={err||undefined} onClick={save}>{isNew?"Add listener":"Save"}</Btn></>}>
+      <SgwGrid>
+        <SLField label="Bind port">{sgwIn(d.port, up("port"), "443", true)}</SLField>
+        <SLField label="Protocol"><SLSelect value={d.protocol} onChange={e=>up("protocol")(e.target.value)} options={["HTTP","HTTPS","TLS","TCP"]}/></SLField>
+      </SgwGrid>
+      <SLField label="Name">{sgwIn(d.name, up("name"), "mcp-https", true)}</SLField>
+      <SLField label="Hostname">{sgwIn(d.hostname, up("hostname"), "agents.corp.local", true)}</SLField>
+      {(d.protocol==="HTTPS"||d.protocol==="TLS")&&<SLField label="TLS certificate"><SLSelect value={d.tls} onChange={e=>up("tls")(e.target.value)} placeholder="Select secret" options={SGW_SECRETS.filter(x=>x.includes("/gateway/"))}/></SLField>}
+      {err&&<div style={{fontSize:11.5,color:T.rose}}>{err}</div>}
+    </CtxDrawer>
+  );
+};
+
+// ── Route editor: listener + match, backend, policies, review (agentgateway route shape).
+const SgwPol = ({k, label, children, on, def, setPol})=>(
+  <div style={{border:`1px solid ${T.border}`,borderRadius:8,padding:"10px 12px",marginBottom:10}}>
+    <div style={{display:"flex",alignItems:"center",gap:10}}>
+      <span style={{flex:1,fontSize:12.5,fontWeight:600,color:T.text}}>{label}</span>
+      <span style={{fontSize:11,color:T.textMuted,fontFamily:"'Geist Mono',monospace"}}>{k}</span>
+      <Toggle on={on} onChange={()=>setPol(k, on?undefined:def)}/>
+    </div>
+    {on&&children&&<div style={{marginTop:10}}>{children}</div>}
+  </div>);
+const SGW_ROUTE_SECTIONS = ["Match","Backend","Policies","Review"];
+const sgwNewRoute = () => ({name:"", listener:"", matches:[{path:{kind:"pathPrefix", value:""}, method:""}],
+  backends:[{mcp:{targets:[{name:"", kind:"mcp", host:""}]}}], policies:{jwtAuth:sgwJwt(), retry:{attempts:1}, timeout:{requestTimeout:"60s"}}});
+const SgwRouteDrawer = ({init, onClose, onToast})=>{
+  const s = useSgw(); const cfg = sgwCfg(s);
+  const listeners = cfg.binds.flatMap(b=>b.listeners.map(l=>({v:l.name, l:`${l.name} · :${b.port} · ${l.hostname}`})));
+  const [cur, setCur] = useState(0);
+  const [r, setR] = useState(()=>init ? sgwClone({...init.r, listener:init.listener}) : {...sgwNewRoute(), listener:(listeners[0]||{}).v||""});
+  const m = r.matches[0], be = r.backends[0], btype = sgwBackendType(be), pol = r.policies;
+  const setM = patch => setR(x=>({...x, matches:[{...x.matches[0], ...patch}]}));
+  const setPath = patch => setM({path:{...m.path, ...patch}});
+  const setBe = nb => setR(x=>({...x, backends:[nb]}));
+  const setPol = (k,v) => setR(x=>{ const p = {...x.policies}; if(v===undefined) delete p[k]; else p[k]=v; return {...x, policies:p}; });
+  const changeType = t => setBe(t==="ai" ? {ai:{name:"", provider:"openAI", model:""}} : t==="mcp" ? {mcp:{targets:[{name:"", kind:"mcp", host:""}]}} : t==="service" ? {service:{name:"", port:"8080"}} : {host:""});
+  const allNames = sgwAllRoutes(cfg).map(x=>x.name).filter(n=>!init || n!==init.r.name);
+  const kind = sgwKind(r);
+  const err = !r.name.trim() ? "Enter a route name" : allNames.includes(r.name.trim()) ? "A route with this name exists" : !r.listener ? "Select a listener" : !m.path.value.trim() ? "Enter a path" : null;
+  const save = () => {
+    sgwEdit(c=>{
+      if(init) c.binds.forEach(b=>b.listeners.forEach(l=>{ l.routes = l.routes.filter(x=>x.name!==init.r.name); }));
+      const l = c.binds.flatMap(b=>b.listeners).find(x=>x.name===r.listener);
+      const {listener, ...route} = r; l.routes.push({...route, name:r.name.trim()});
+    });
+    onToast&&onToast(`Route ${r.name.trim()} ${init?"saved":"added"} to draft`,"success"); onClose();
+  };
+  return (
+    <SgwRailDrawer title={init?`Edit route ${init.r.name}`:"Add route"} sub={<span style={{display:"inline-flex",gap:6,alignItems:"center"}}>Traffic type <SgwKindPill k={kind}/></span>}
+      sections={SGW_ROUTE_SECTIONS} cur={cur} setCur={setCur} onClose={onClose}
+      footer={<>{cur>0&&<Btn ghost onClick={()=>setCur(cur-1)}>Back</Btn>}<span style={{flex:1}}/><Btn ghost onClick={onClose}>Cancel</Btn>
+        {cur<3 ? <Btn variant="primary" onClick={()=>setCur(cur+1)}>Next</Btn>
+               : <Btn variant="primary" disabled={!!err} title={err||undefined} onClick={save}>{init?"Save to draft":"Add to draft"}</Btn>}</>}>
+      {cur===0&&<>
+        <SLField label="Route name">{sgwIn(r.name, v=>setR(x=>({...x,name:v})), "claims-tools", true)}</SLField>
+        <SLField label="Listener"><SLSelect value={r.listener} onChange={e=>setR(x=>({...x,listener:e.target.value}))} placeholder="Select listener" options={listeners}/></SLField>
+        <SgwGrid cols={3}>
+          <SLField label="Path match"><SLSelect value={m.path.kind} onChange={e=>setPath({kind:e.target.value})} options={[{v:"pathPrefix",l:"Prefix"},{v:"exact",l:"Exact"},{v:"regex",l:"Regex"}]}/></SLField>
+          <div style={{gridColumn:"span 2"}}><SLField label="Path">{sgwIn(m.path.value, v=>setPath({value:v}), "/mcp/claims", true)}</SLField></div>
+        </SgwGrid>
+        <SLField label="Method"><SLSelect value={m.method} onChange={e=>setM({method:e.target.value})} placeholder="Any" options={["GET","POST","PUT","DELETE"]}/></SLField>
+      </>}
+      {cur===1&&<>
+        <SLField label="Backend type"><SLSelect value={btype} onChange={e=>changeType(e.target.value)} options={SGW_BACKEND_TYPES}/></SLField>
+        {btype==="ai"&&<>
+          <SgwGrid>
+            <SLField label="Name">{sgwIn(be.ai.name, v=>setBe({ai:{...be.ai,name:v}}), "openai", true)}</SLField>
+            <SLField label="Provider"><SLSelect value={be.ai.provider} onChange={e=>setBe({ai:{...be.ai,provider:e.target.value}})} options={SGW_PROVIDERS}/></SLField>
+          </SgwGrid>
+          <SgwGrid>
+            <SLField label="Model">{sgwIn(be.ai.model, v=>setBe({ai:{...be.ai,model:v}}), "gpt-4o", true)}</SLField>
+            <SLField label="Host override">{sgwIn(be.ai.hostOverride, v=>setBe({ai:{...be.ai,hostOverride:v}}), "Optional", true)}</SLField>
+          </SgwGrid>
+        </>}
+        {btype==="mcp"&&<>
+          <div style={{fontSize:11.5,fontWeight:600,color:T.textSub,marginBottom:6}}>Targets</div>
+          {be.mcp.targets.map((t,i)=>{ const setT = patch => setBe({mcp:{targets:be.mcp.targets.map((x,j)=>j===i?{...x,...patch}:x)}}); return (
+            <div key={i} style={{border:`1px solid ${T.border}`,borderRadius:8,padding:"10px 12px 0",marginBottom:8,position:"relative"}}>
+              {be.mcp.targets.length>1&&<span style={{position:"absolute",top:6,right:6}}><SgwIconBtn icon={Ic.trash(13)} title="Remove target" onClick={()=>setBe({mcp:{targets:be.mcp.targets.filter((_,j)=>j!==i)}})}/></span>}
+              <SgwGrid>
+                <SLField label="Name">{sgwIn(t.name, v=>setT({name:v}), "claims-mcp", true)}</SLField>
+                <SLField label="Transport"><SLSelect value={t.kind} onChange={e=>setT({kind:e.target.value})} options={SGW_MCP_TRANSPORTS}/></SLField>
+              </SgwGrid>
+              {t.kind==="stdio"
+                ? <SgwGrid><SLField label="Command">{sgwIn(t.cmd, v=>setT({cmd:v}), "npx", true)}</SLField><SLField label="Args">{sgwIn(t.args, v=>setT({args:v}), "@org/server", true)}</SLField></SgwGrid>
+                : <SLField label="Host">{sgwIn(t.host, v=>setT({host:v}), "https://claims-mcp.corp.local/mcp", true)}</SLField>}
+            </div>); })}
+          <Btn small ghost icon={Ic.plus(11)} onClick={()=>setBe({mcp:{targets:[...be.mcp.targets,{name:"",kind:"mcp",host:""}]}})}>Add target</Btn>
+        </>}
+        {btype==="host"&&<SLField label="Host">{sgwIn(be.host, v=>setBe({host:v}), "claims-review.corp.local:8443", true)}</SLField>}
+        {btype==="service"&&<SgwGrid><SLField label="Service">{sgwIn(be.service.name, v=>setBe({service:{...be.service,name:v}}), "claims/review-agent", true)}</SLField>
+          <SLField label="Port">{sgwIn(be.service.port, v=>setBe({service:{...be.service,port:v}}), "8080", true)}</SLField></SgwGrid>}
+      </>}
+      {cur===2&&<>
+        <SgwPol setPol={setPol} k="jwtAuth" label="JWT auth" on={!!pol.jwtAuth} def={sgwJwt()}>
+          {pol.jwtAuth&&<><SgwGrid>
+            <SLField label="Mode"><SLSelect value={pol.jwtAuth.mode} onChange={e=>setPol("jwtAuth",{...pol.jwtAuth,mode:e.target.value})} options={["strict","optional","permissive"]}/></SLField>
+            <SLField label="Audience">{sgwIn(pol.jwtAuth.audiences, v=>setPol("jwtAuth",{...pol.jwtAuth,audiences:v}), "", true)}</SLField></SgwGrid>
+            <SLField label="Issuer">{sgwIn(pol.jwtAuth.issuer, v=>setPol("jwtAuth",{...pol.jwtAuth,issuer:v}), "", true)}</SLField>
+            <SLField label="JWKS URL">{sgwIn(pol.jwtAuth.jwks, v=>setPol("jwtAuth",{...pol.jwtAuth,jwks:v}), "", true)}</SLField></>}
+        </SgwPol>
+        <SgwPol setPol={setPol} k="backendAuth" label="Backend auth" on={!!pol.backendAuth} def={{kind:"key", secret:""}}>
+          {pol.backendAuth&&<SgwGrid>
+            <SLField label="Method"><SLSelect value={pol.backendAuth.kind} onChange={e=>setPol("backendAuth",{...pol.backendAuth,kind:e.target.value})} options={[{v:"key",l:"Key"},{v:"passthrough",l:"Passthrough"},{v:"aws",l:"AWS"},{v:"gcp",l:"GCP"}]}/></SLField>
+            {pol.backendAuth.kind==="key"&&<SLField label="Secret"><SLSelect value={pol.backendAuth.secret} onChange={e=>setPol("backendAuth",{...pol.backendAuth,secret:e.target.value})} placeholder="Select secret" options={SGW_SECRETS.filter(x=>!x.includes("/gateway/"))}/></SLField>}
+          </SgwGrid>}
+        </SgwPol>
+        {kind==="mcp"&&<SgwPol setPol={setPol} k="mcpAuthorization" label="MCP authorization" on={!!pol.mcpAuthorization} def={{rules:"mcp.tool.name == ''"}}>
+          {pol.mcpAuthorization&&<SLField label="CEL rule">{sgwIn(pol.mcpAuthorization.rules, v=>setPol("mcpAuthorization",{rules:v}), "", true)}</SLField>}
+        </SgwPol>}
+        {kind!=="mcp"&&<SgwPol setPol={setPol} k="authorization" label="HTTP authorization" on={!!pol.authorization} def={{rules:"jwt.sub != ''"}}>
+          {pol.authorization&&<SLField label="CEL rule">{sgwIn(pol.authorization.rules, v=>setPol("authorization",{rules:v}), "", true)}</SLField>}
+        </SgwPol>}
+        {(btype==="host"||btype==="service")&&<SgwPol setPol={setPol} k="a2a" label="A2A" on={!!pol.a2a} def={{}}/>}
+        {kind==="llm"&&<SgwPol setPol={setPol} k="promptGuard" label="Prompt guard" on={!!pol.promptGuard} def={{builtins:"email, ssn, creditCard"}}/>}
+        <SgwPol setPol={setPol} k="localRateLimit" label="Rate limit" on={!!pol.localRateLimit} def={{type:kind==="llm"?"tokens":"requests", maxTokens:600, fillInterval:"60s"}}>
+          {pol.localRateLimit&&<SgwGrid cols={3}>
+            <SLField label="Type"><SLSelect value={pol.localRateLimit.type} onChange={e=>setPol("localRateLimit",{...pol.localRateLimit,type:e.target.value})} options={["requests","tokens"]}/></SLField>
+            <SLField label="Max">{sgwIn(pol.localRateLimit.maxTokens, v=>setPol("localRateLimit",{...pol.localRateLimit,maxTokens:v}), "", true)}</SLField>
+            <SLField label="Fill interval">{sgwIn(pol.localRateLimit.fillInterval, v=>setPol("localRateLimit",{...pol.localRateLimit,fillInterval:v}), "60s", true)}</SLField></SgwGrid>}
+        </SgwPol>
+        <SgwPol setPol={setPol} k="timeout" label="Timeout" on={!!pol.timeout} def={{requestTimeout:"60s"}}>
+          {pol.timeout&&<SLField label="Request timeout">{sgwIn(pol.timeout.requestTimeout, v=>setPol("timeout",{requestTimeout:v}), "60s", true)}</SLField>}
+        </SgwPol>
+        <SgwPol setPol={setPol} k="retry" label="Retry" on={!!pol.retry} def={{attempts:1}}>
+          {pol.retry&&<SLField label="Upstream attempts"><SLSelect value={String(pol.retry.attempts)} onChange={e=>setPol("retry",{attempts:Number(e.target.value)})} options={["1","2","3"]}/></SLField>}
+        </SgwPol>
+        <SgwPol setPol={setPol} k="cors" label="CORS" on={!!pol.cors} def={{allowOrigins:"*"}}>
+          {pol.cors&&<SLField label="Allow origins">{sgwIn(pol.cors.allowOrigins, v=>setPol("cors",{allowOrigins:v}), "*", true)}</SLField>}
+        </SgwPol>
+      </>}
+      {cur===3&&<div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <DbtProps rows={[["Route",r.name||"—"],["Listener",r.listener||"—"],["Match",sgwMatchSummary(m)],
+          ["Backend",`${(SGW_BACKEND_TYPES.find(x=>x.v===btype)||{}).l} · ${sgwBackendSummary(be)}`],
+          ["Traffic type",<SgwKindPill k={kind}/>],
+          ["Callers",pol.jwtAuth?`Attributed from JWT · ${pol.jwtAuth.issuer}`:"Unattributed"],
+          ["Policies",sgwPolicyNames(pol).map(k=><SgwChip key={k}>{SGW_POLICY_LABEL[k]||k}</SgwChip>)]]}/>
+        <pre style={{margin:0,padding:12,background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8,fontSize:11.5,fontFamily:"'Geist Mono',monospace",color:T.textSub,overflowX:"auto"}}>
+          {sgwYaml({binds:[{port:0,listeners:[{name:r.listener,protocol:"",hostname:"",tls:"",routes:[{...r,name:r.name||"route"}]}]}]}).split("\n").slice(6).join("\n")}</pre>
+        {err&&<div style={{fontSize:11.5,color:T.rose}}>{err}</div>}
+      </div>}
+    </SgwRailDrawer>
+  );
+};
+
+// ── Playground: send a synthetic request through a route and see how it is classified.
+const sgwResolveCaller = (principal) => {
+  if(principal==="__invalid") return {res:"denied"};
+  if(principal==="__none") return {res:"denied", why:"No token"};
+  for(const [agent, ds] of Object.entries(AGENT_DEPLOYMENTS)){
+    const d = ds.find(x=>x.principal===principal);
+    if(d) return d.binding==="verified" ? {res:"verified", agent, deployment:d.id, ref:d.ref, principal}
+      : {res:"unattributed", principal, why:`Binding ${(AGENT_BINDING[d.binding]||{}).l||d.binding} · ${agent}`};
+  }
+  const c = AGENT_CANDIDATES_SEED.find(x=>x.principal===principal);
+  if(c) return {res:"candidate", principal, why:`Declares ${c.declared}`};
+  return {res:"unattributed", principal};
+};
+const SGW_CALLER = {
+  verified:    {l:"Agent",        c:"#16a34a"},
+  candidate:   {l:"Candidate",    c:"#d97706"},
+  unattributed:{l:"Unattributed", c:"#64748b"},
+  denied:      {l:"Denied",       c:"#e11d48"},
+};
+const SgwCallerPill = ({res})=>{ const m = SGW_CALLER[res];
+  return <span style={{fontSize:10.5,fontWeight:700,color:m.c,background:`${m.c}12`,border:`1px solid ${m.c}40`,borderRadius:4,padding:"1px 7px",whiteSpace:"nowrap"}}>{m.l}</span>; };
+const SGW_OPS = {llm:["chat.completions","messages"], mcp:["initialize","tools/list","tools/call"], a2a:["agent card","message/send","tasks/get"], http:["GET","POST"]};
+const SgwPlayground = ({onToast})=>{
+  const s = useSgw(); const routes = sgwAllRoutes(s.applied);
+  const principals = [...new Set(Object.values(AGENT_DEPLOYMENTS).flat().map(d=>d.principal).filter(p=>p&&p!=="—")),
+    ...AGENT_CANDIDATES_SEED.map(c=>c.principal), "svc-etl-scripts"];
+  const [route, setRoute] = useState(routes[0]?.name||"");
+  const r = routes.find(x=>x.name===route) || routes[0];
+  const kind = r ? sgwKind(r) : "http";
+  const [principal, setPrincipal] = useState("wl-claims-dev");
+  const [op, setOp] = useState(SGW_OPS[kind][0]);
+  const [tool, setTool] = useState("lookup_claim");
+  const [out, setOut] = useState(null);
+  useEffect(()=>{ setOp(SGW_OPS[kind][kind==="mcp"?2:0]); setOut(null); },[route]);
+  const send = () => {
+    const caller = r.policies.jwtAuth ? sgwResolveCaller(principal) : {res:"unattributed", principal:"(no auth on route)"};
+    const denied = caller.res==="denied";
+    const be = r.backends[0];
+    const target = be.ai ? be.ai.model : be.mcp ? `${be.mcp.targets[0].name}${op==="tools/call"?` · ${tool}`:""}` : r.policies.a2a ? "Claims Review Agent" : (be.host||"");
+    const ev = {at:"just now", route:r.name, kind, op: kind==="mcp"&&op==="tools/call" ? `tools/call · ${tool}` : op, caller, target,
+      outcome: denied ? "denied" : "success", status: denied ? 401 : 200, ms: denied ? 3 : kind==="llm" ? 912 : 58,
+      tokens: kind==="llm"&&!denied ? {in:42, out:18} : null, synthetic:true, rev:s.revision};
+    sgwSet(x=>({...x, traffic:[ev, ...x.traffic]}));
+    setOut(ev); onToast&&onToast("Test request sent","success");
+  };
+  if(!r) return <div style={{color:T.textMuted,fontSize:12.5}}>No routes published</div>;
+  return (
+    <div style={{display:"grid",gridTemplateColumns:"minmax(280px,360px) 1fr",gap:16,alignItems:"start"}}>
+      <Card2><div style={{padding:"14px 16px"}}>
+        <SLField label="Route"><SLSelect value={route} onChange={e=>setRoute(e.target.value)} options={routes.map(x=>({v:x.name,l:`${x.name} · ${SGW_KIND[sgwKind(x)].l}`}))}/></SLField>
+        <SLField label="Workload token"><SLSelect value={principal} onChange={e=>setPrincipal(e.target.value)} options={[...principals.map(p=>({v:p,l:p})),{v:"__invalid",l:"Expired token"},{v:"__none",l:"No token"}]}/></SLField>
+        <SLField label={kind==="llm"?"API":kind==="mcp"?"JSON-RPC method":kind==="a2a"?"A2A method":"Method"}><SLSelect value={op} onChange={e=>setOp(e.target.value)} options={SGW_OPS[kind]}/></SLField>
+        {kind==="mcp"&&op==="tools/call"&&<SLField label="Tool">{sgwIn(tool, setTool, "lookup_claim", true)}</SLField>}
+        <Btn variant="primary" onClick={send}>Send test request</Btn>
+      </div></Card2>
+      <Card2><div style={{padding:"14px 16px"}}>
+        <SH title="Result" sub={out?"Synthetic · excluded from usage and agent counts":null}/>
+        {!out ? <div style={{fontSize:12.5,color:T.textMuted}}>No request sent</div>
+        : <DbtProps rows={[
+            ["Listener",`${r.listener} · :${r.port} · ${r.hostname}`],["Route",r.name],
+            ["Traffic type",<SgwKindPill k={out.kind}/>],["Operation",out.op],
+            ["Caller",<span style={{display:"inline-flex",gap:8,alignItems:"center"}}><SgwCallerPill res={out.caller.res}/>
+              <span>{out.caller.res==="verified"?`${out.caller.agent} · ${out.caller.deployment} · ${out.caller.ref}`:out.caller.why||out.caller.principal||"—"}</span></span>],
+            ["Destination",out.caller.res==="denied"?"Not contacted":out.target],
+            ["Outcome",`${out.status} · ${out.caller.res==="denied"?"Rejected before upstream":"Success"}`],
+            ["Duration",`${out.ms} ms`],["Tokens",out.tokens?`${out.tokens.in} in · ${out.tokens.out} out`:"—"],
+            ["Config revision",`r${out.rev}`]]}/>}
+      </div></Card2>
+    </div>
+  );
+};
+
+// ── Configuration tab on the native gateway: Listeners, Routes, Backends, Policies,
+// Playground, YAML and Revisions - the agentgateway admin model, with EDG drafts.
+const SgwConfigPanel = ({onToast})=>{
+  const s = useSgw(); const cfg = sgwCfg(s);
+  const [sub, setSub] = useState("listeners");
+  const [lDrawer, setLDrawer] = useState(null); // {init} | {}
+  const [rDrawer, setRDrawer] = useState(null);
+  const routes = sgwAllRoutes(cfg);
+  const v = s.validation;
+  const changes = s.draft ? JSON.stringify(s.draft)!==JSON.stringify(s.applied) : false;
+  const rollout = s.replicas.every(r=>r.applied===s.revision) ? "Applied" : s.replicas.some(r=>r.state==="Rollout pending") ? "Rollout pending" : "Partial rollout";
+  const validate = () => { const res = sgwValidate(cfg); sgwSet(x=>({...x, validation:res}));
+    onToast&&onToast(res.ok?"Draft is valid":`${res.errors.length} error${res.errors.length===1?"":"s"}`, res.ok?"success":"error"); };
+  const publish = (cfgToPub, summary) => {
+    const rev = s.revision+1;
+    sgwSet(x=>({...x, revision:rev, applied:sgwClone(cfgToPub), draft:null, validation:null,
+      revisions:[{rev, at:"2026-11-30 "+new Date().toTimeString().slice(0,5), by:"you", summary, cfg:sgwClone(cfgToPub)}, ...x.revisions],
+      replicas:x.replicas.map(r=>r.state==="Disconnected" ? {...r, desired:rev} : {...r, desired:rev, state:"Rollout pending"})}));
+    [0,1].forEach(i=>setTimeout(()=>sgwSet(x=>({...x, replicas:x.replicas.map((r,j)=>j===i&&r.state==="Rollout pending"?{...r, applied:rev, state:"Applied", heartbeat:"just now"}:r)})), 1200*(i+1)));
+    onToast&&onToast(`Revision ${rev} published`,"success");
+  };
+  const delListener = (port, name) => { sgwEdit(c=>{ const b = c.binds.find(b=>b.port===port); b.listeners = b.listeners.filter(l=>l.name!==name); c.binds = c.binds.filter(b=>b.listeners.length); }); onToast&&onToast(`${name} removed from draft`,"success"); };
+  const delRoute = name => { sgwEdit(c=>c.binds.forEach(b=>b.listeners.forEach(l=>{ l.routes = l.routes.filter(r=>r.name!==name); }))); onToast&&onToast(`${name} removed from draft`,"success"); };
+  const yaml = sgwYaml(cfg);
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <Card2><div style={{padding:"12px 16px",display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
+        <div style={{display:"flex",flexDirection:"column",gap:2}}>
+          <span style={{fontSize:13,fontWeight:700,color:T.text}}>Revision {s.revision} · {rollout}</span>
+          <span style={{fontSize:11,color:T.textMuted}}>{s.replicas.filter(r=>r.applied===s.revision).length} of {s.replicas.length} replicas applied</span>
+        </div>
+        {changes&&<span style={{fontSize:10.5,fontWeight:700,color:T.amber,background:`${T.amber}14`,border:`1px solid ${T.amber}44`,borderRadius:4,padding:"2px 8px"}}>Draft · unpublished changes</span>}
+        {v&&<span style={{fontSize:11.5,fontWeight:600,color:v.ok?T.green:T.rose}}>{v.ok?`Valid${v.warnings.length?` · ${v.warnings.length} warning${v.warnings.length===1?"":"s"}`:""}`:`${v.errors.length} error${v.errors.length===1?"":"s"}`}</span>}
+        <span style={{flex:1}}/>
+        {changes&&<Btn ghost small onClick={()=>{ sgwSet(x=>({...x, draft:null, validation:null})); onToast&&onToast("Draft discarded","success"); }}>Discard draft</Btn>}
+        <Btn small onClick={validate} disabled={!changes} title={!changes?"No changes to validate":undefined}>Validate</Btn>
+        <Btn small variant="primary" disabled={!changes||!v||!v.ok} title={!changes?"No changes":!v?"Validate the draft first":!v.ok?"Fix validation errors":undefined}
+          onClick={()=>publish(cfg, "Published from draft")}>Publish revision</Btn>
+      </div></Card2>
+      {v&&(v.errors.length>0||v.warnings.length>0)&&<Card2><div style={{padding:"10px 16px"}}>
+        {[...v.errors.map(e=>({...e,err:true})),...v.warnings].map((e,i)=>(
+          <div key={i} style={{display:"flex",gap:10,padding:"5px 0",fontSize:12.5,borderTop:i?`1px solid ${T.border}`:"none"}}>
+            <span style={{fontWeight:700,color:e.err?T.rose:T.amber,width:64}}>{e.err?"Error":"Warning"}</span>
+            <span style={{...akgMono,width:170}}>{e.at}</span><span style={{color:T.textSub}}>{e.msg}</span></div>))}
+      </div></Card2>}
+
+      <SegTabs active={sub} onChange={setSub} tabs={[{key:"listeners",label:"Listeners"},{key:"routes",label:"Routes"},{key:"backends",label:"Backends"},{key:"policies",label:"Policies"},
+        {key:"playground",label:"Playground"},{key:"yaml",label:"YAML"},{key:"revisions",label:"Revisions"}]}/>
+
+      {sub==="listeners"&&<div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div><Btn small variant="primary" icon={Ic.plus(11)} onClick={()=>setLDrawer({})}>Add listener</Btn></div>
+        {cfg.binds.map(b=>(
+          <div key={b.port}>
+            <div style={{fontSize:11,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:"0.07em",margin:"4px 0 6px"}}>Bind · port {b.port}</div>
+            <AiTable cols={["Listener","Protocol","Hostname","TLS","Routes","Traffic",""]}>
+              {b.listeners.map(l=>(
+                <tr key={l.name} style={aiTr}>
+                  <td style={akgTd}><span style={akgMono}>{l.name}</span></td><td style={akgTd}>{l.protocol}</td>
+                  <td style={akgTd}><span style={akgMono}>{l.hostname}</span></td>
+                  <td style={akgTd}>{l.tls?<span style={akgMono}>{l.tls}</span>:"—"}</td>
+                  <td style={akgTd}>{l.routes.length}</td>
+                  <td style={akgTd}>{[...new Set(l.routes.map(sgwKind))].map(k=><span key={k} style={{marginRight:4}}><SgwKindPill k={k}/></span>)}</td>
+                  <td style={{...akgTd,whiteSpace:"nowrap",textAlign:"right"}}>
+                    <SgwIconBtn icon={Ic.edit(13)} title={`Edit ${l.name}`} onClick={()=>setLDrawer({init:{port:b.port,l}})}/>
+                    <SgwIconBtn icon={Ic.trash(13)} title={`Remove ${l.name}`} onClick={()=>delListener(b.port,l.name)}/></td>
+                </tr>))}
+            </AiTable>
+          </div>))}
+      </div>}
+
+      {sub==="routes"&&<div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div><Btn small variant="primary" icon={Ic.plus(11)} onClick={()=>setRDrawer({})}>Add route</Btn></div>
+        <AiTable cols={["Route","Listener","Match","Backend","Traffic type","Policies",""]}>
+          {routes.map(r=>{ const be = r.backends[0]; return (
+            <tr key={r.name} style={aiTr}>
+              <td style={akgTd}><span style={akgMono}>{r.name}</span></td>
+              <td style={akgTd}><span style={akgMono}>{r.listener}</span><div style={{fontSize:11,color:T.textMuted}}>:{r.port} · {r.hostname}</div></td>
+              <td style={akgTd}><span style={akgMono}>{sgwMatchSummary(r.matches[0])}</span></td>
+              <td style={akgTd}><span style={{fontWeight:600,color:T.text}}>{sgwBackendType(be)}</span><div style={{fontSize:11,color:T.textMuted}}>{sgwBackendSummary(be)}</div></td>
+              <td style={akgTd}><SgwKindPill k={sgwKind(r)}/></td>
+              <td style={akgTd}>{sgwPolicyNames(r.policies).map(k=><SgwChip key={k}>{SGW_POLICY_LABEL[k]||k}</SgwChip>)}</td>
+              <td style={{...akgTd,whiteSpace:"nowrap",textAlign:"right"}}>
+                <SgwIconBtn icon={Ic.edit(13)} title={`Edit ${r.name}`} onClick={()=>{ const {port,listener,hostname,protocol,...rr} = r; setRDrawer({init:{r:rr, listener}}); }}/>
+                <SgwIconBtn icon={Ic.trash(13)} title={`Remove ${r.name}`} onClick={()=>delRoute(r.name)}/></td>
+            </tr>); })}
+        </AiTable>
+      </div>}
+
+      {sub==="backends"&&<AiTable cols={["Backend","Type","Destination","Traffic type","Route","Connectivity"]}>
+        {routes.map(r=>{ const be = r.backends[0], t = sgwBackendType(be); const name = be.ai ? be.ai.name : be.mcp ? be.mcp.targets.map(x=>x.name).join(", ") : (be.host||be.service?.name);
+          const c = v ? v.reach[r.name] : null; return (
+          <tr key={r.name} style={aiTr}>
+            <td style={akgTd}><span style={akgMono}>{name||"—"}</span></td>
+            <td style={akgTd}>{(SGW_BACKEND_TYPES.find(x=>x.v===t)||{}).l}</td>
+            <td style={akgTd}>{be.ai ? `${(SGW_PROVIDERS.find(p=>p.v===be.ai.provider)||{}).l} · ${be.ai.model}` : be.mcp ? be.mcp.targets.map(x=><div key={x.name} style={akgMono}>{x.host||x.cmd}</div>) : <span style={akgMono}>{be.host||`${be.service.name}:${be.service.port}`}</span>}</td>
+            <td style={akgTd}><SgwKindPill k={sgwKind(r)}/></td>
+            <td style={akgTd}><span style={akgMono}>{r.name}</span></td>
+            <td style={akgTd}>{c ? <span style={{color:c==="Reachable"?T.green:T.rose,fontWeight:600}}>{c}</span> : <span style={{color:T.textMuted}}>Not tested</span>}</td>
+          </tr>); })}
+      </AiTable>}
+
+      {sub==="policies"&&<AiTable cols={["Route","Policy","Setting"]}>
+        {routes.flatMap(r=>sgwPolicyNames(r.policies).map(k=>{ const p = r.policies[k];
+          const setting = k==="jwtAuth" ? `${p.mode} · ${p.issuer} · aud ${p.audiences}` : k==="backendAuth" ? (p.kind==="key"?p.secret||"—":p.kind)
+            : k==="mcpAuthorization"||k==="authorization" ? p.rules : k==="localRateLimit" ? `${p.maxTokens} ${p.type} / ${p.fillInterval}`
+            : k==="timeout" ? p.requestTimeout : k==="retry" ? `${p.attempts} attempt${p.attempts===1?"":"s"}` : k==="cors" ? p.allowOrigins : k==="promptGuard" ? "Reject email, SSN, card numbers" : "Enabled";
+          return (
+          <tr key={r.name+k} style={aiTr}>
+            <td style={akgTd}><span style={akgMono}>{r.name}</span></td>
+            <td style={akgTd}>{SGW_POLICY_LABEL[k]||k}<div style={{fontSize:11,color:T.textMuted,fontFamily:"'Geist Mono',monospace"}}>{k}</div></td>
+            <td style={akgTd}><span style={akgMono}>{setting}</span></td>
+          </tr>); }))}
+      </AiTable>}
+
+      {sub==="playground"&&<SgwPlayground onToast={onToast}/>}
+
+      {sub==="yaml"&&<Card2><div style={{padding:"12px 16px"}}>
+        <SH title={s.draft?"Draft configuration":`Revision ${s.revision}`} sub="agentgateway format" action={<Btn small ghost icon={Ic.copy(11)} onClick={()=>{ try{ navigator.clipboard.writeText(yaml); }catch(e){} onToast&&onToast("YAML copied","success"); }}>Copy</Btn>}/>
+        <pre style={{margin:0,padding:14,background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8,fontSize:11.5,lineHeight:1.55,fontFamily:"'Geist Mono',monospace",color:T.textSub,maxHeight:520,overflow:"auto"}}>{yaml}</pre>
+      </div></Card2>}
+
+      {sub==="revisions"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
+        <SH title="Replicas"/>
+        <AiTable cols={["Replica","Region","Desired","Applied","State","Last heartbeat","Last event","Intake gap"]}>
+          {s.replicas.map(r=>{ const c = r.state==="Applied"?T.green:r.state==="Disconnected"?T.rose:T.amber; return (
+            <tr key={r.id} style={aiTr}>
+              <td style={akgTd}><span style={akgMono}>{r.id}</span></td><td style={akgTd}>{r.region}</td>
+              <td style={akgTd}>r{r.desired}</td><td style={akgTd}>r{r.applied}</td>
+              <td style={akgTd}><span style={{color:c,fontWeight:600}}>{r.state}</span></td>
+              <td style={akgTd}>{r.heartbeat}</td><td style={akgTd}>{r.lastEvent}</td><td style={akgTd}>{r.gap||"—"}</td>
+            </tr>); })}
+        </AiTable>
+        <SH title="Revisions"/>
+        <AiTable cols={["Revision","Published","By","Change",""]}>
+          {s.revisions.map((r,i)=>(
+            <tr key={r.rev} style={aiTr}>
+              <td style={akgTd}>r{r.rev}{i===0&&<span style={{marginLeft:6,fontSize:10.5,fontWeight:700,color:T.green}}>Active</span>}</td>
+              <td style={akgTd}>{r.at}</td><td style={akgTd}>{r.by}</td><td style={akgTd}>{r.summary}</td>
+              <td style={{...akgTd,textAlign:"right"}}>{i>0&&<Btn small ghost onClick={()=>publish(r.cfg, `Rollback to r${r.rev}`)}>Roll back</Btn>}</td>
+            </tr>))}
+        </AiTable>
+      </div>}
+
+      {lDrawer&&<SgwListenerDrawer init={lDrawer.init} onClose={()=>setLDrawer(null)} onToast={onToast}/>}
+      {rDrawer&&<SgwRouteDrawer init={rDrawer.init} onClose={()=>setRDrawer(null)} onToast={onToast}/>}
+    </div>
+  );
+};
+
+// ── Traffic tab: every exchange, classified two ways - what it is (from the route's
+// backend) and who sent it (from the verified workload identity).
+const SGW_TRAFFIC_SEED = [
+  {at:"09:42:10", route:"openai-chat",        kind:"llm", op:"chat.completions", caller:{res:"verified", agent:"Sales Insights Agent", deployment:"sales-insights-prod", ref:"bind-07-v2"}, target:"gpt-4o → gpt-4o-2024-11-20", outcome:"success", status:200, ms:1840, tokens:{in:1204,out:312}},
+  {at:"09:42:08", route:"snowflake-mcp",      kind:"mcp", op:"tools/list",       caller:{res:"verified", agent:"Sales Insights Agent", deployment:"sales-insights-prod", ref:"bind-07-v2"}, target:"snowflake · 2 tools listed", outcome:"success", status:200, ms:41, tokens:null, note:"Listing · 0 tool calls"},
+  {at:"09:42:09", route:"snowflake-mcp",      kind:"mcp", op:"tools/call · run_sql", caller:{res:"verified", agent:"Sales Insights Agent", deployment:"sales-insights-prod", ref:"bind-07-v2"}, target:"snowflake", outcome:"success", status:200, ms:84, tokens:null},
+  {at:"09:40:51", route:"oracle-hr-mcp",      kind:"mcp", op:"tools/call · list_org_chart", caller:{res:"verified", agent:"HR Helpdesk Agent", deployment:"hr-helpdesk-prod", ref:"bind-11-v1"}, target:"oracle-hr", outcome:"protocol_error", status:200, ms:62, tokens:null, note:"isError=true"},
+  {at:"09:39:30", route:"anthropic-messages", kind:"llm", op:"messages",          caller:{res:"verified", agent:"Finance Close Agent", deployment:"fin-close-prod", ref:"bind-15-v2"}, target:"claude-sonnet-5-5", outcome:"canceled", status:200, ms:4210, tokens:null, note:"Client canceled before final chunk"},
+  {at:"09:38:12", route:"claims-review-a2a",  kind:"a2a", op:"message/send",      caller:{res:"verified", agent:"Finance Close Agent", deployment:"fin-close-prod", ref:"bind-15-v2"}, target:"Claims Review Agent", outcome:"success", status:200, ms:640, tokens:null},
+  {at:"09:37:44", route:"claims-review-a2a",  kind:"a2a", op:"message/send",      caller:{res:"unattributed", principal:"svc-batch-runner"}, target:"Claims Review Agent", outcome:"success", status:200, ms:702, tokens:null},
+  {at:"09:36:02", route:"openai-chat",        kind:"llm", op:"chat.completions", caller:{res:"unattributed", principal:"svc-etl-scripts"}, target:"gpt-4o", outcome:"success", status:200, ms:990, tokens:{in:640,out:88}},
+  {at:"09:35:20", route:"snowflake-mcp",      kind:"mcp", op:"tools/call · run_sql", caller:{res:"candidate", principal:"svc-shared-analytics", why:"Declares pricing-copilot · pricing-bot"}, target:"snowflake", outcome:"success", status:200, ms:120, tokens:null},
+  {at:"09:34:47", route:"openai-chat",        kind:"llm", op:"chat.completions", caller:{res:"denied", why:"Expired token"}, target:"Not contacted", outcome:"denied", status:401, ms:2, tokens:null},
+  {at:"09:33:10", route:"status-passthrough", kind:"http", op:"GET /status",     caller:{res:"unattributed", principal:"(no auth on route)"}, target:"status-svc.corp.local:8080", outcome:"success", status:200, ms:6, tokens:null},
+  {at:"09:31:55", route:"claims-tools",       kind:"mcp", op:"tools/call · lookup_claim", caller:{res:"unattributed", principal:"wl-claims-prod", why:"Binding Pending · Claims Review Agent"}, target:"claims-mcp", outcome:"success", status:200, ms:77, tokens:null},
+];
+const SGW_OUTCOME = {success:{l:"Success",c:"#16a34a"}, protocol_error:{l:"Protocol error",c:"#e11d48"}, upstream_error:{l:"Upstream error",c:"#e11d48"},
+  timeout:{l:"Timeout",c:"#d97706"}, canceled:{l:"Canceled",c:"#d97706"}, denied:{l:"Denied",c:"#e11d48"}};
+const SgwTrafficPanel = ({onAsset})=>{
+  const s = useSgw();
+  const [fk, setFk] = useState(""); const [fc, setFc] = useState(""); const [syn, setSyn] = useState(false);
+  const all = [...s.traffic, ...SGW_TRAFFIC_SEED];
+  const real = all.filter(e=>!e.synthetic);
+  const rows = all.filter(e=>(!fk||e.kind===fk)&&(!fc||e.caller.res===fc)&&(syn||!e.synthetic));
+  const count = k => k==="mcp" ? real.filter(e=>e.kind==="mcp"&&e.op.startsWith("tools/call")).length : real.filter(e=>e.kind===k).length;
+  const toks = real.filter(e=>e.kind==="llm"&&e.tokens);
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:8}}>
+        {Object.keys(SGW_KIND).map(k=><AiStat key={k} l={`${SGW_KIND[k].l} · ${SGW_KIND[k].unit}`} v={count(k)}/>)}
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:8}}>
+        {Object.keys(SGW_CALLER).map(k=><AiStat key={k} l={`Caller · ${SGW_CALLER[k].l}`} v={real.filter(e=>e.caller.res===k).length} c={k==="denied"&&real.some(e=>e.caller.res===k)?T.rose:null}/>)}
+      </div>
+      <div style={{fontSize:11.5,color:T.textMuted}}>Tokens · {toks.reduce((a,e)=>a+e.tokens.in+e.tokens.out,0).toLocaleString()} across {toks.length} of {count("llm")} LLM requests that reported usage</div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        <Card2><div style={{padding:"12px 14px"}}>
+          <SH title="Traffic type" sub="From the matched route"/>
+          {[["llm","Backend ai","chat.completions, messages","Requests and tokens"],["mcp","Backend mcp","initialize, tools/list, tools/call","Only tools/call counts as a tool call"],
+            ["a2a","Policy a2a","agent card, message/send, tasks","Caller → destination agent"],["http","Backend host or service","Any","Requests"]].map(([k,src,ops,cnt])=>(
+            <div key={k} style={{display:"grid",gridTemplateColumns:"54px 140px 1fr",gap:8,padding:"6px 0",borderTop:`1px solid ${T.border}`,fontSize:12,alignItems:"center"}}>
+              <SgwKindPill k={k}/><span style={akgMono}>{src}</span><span style={{color:T.textSub}}>{ops} · {cnt}</span></div>))}
+        </div></Card2>
+        <Card2><div style={{padding:"12px 14px"}}>
+          <SH title="Caller" sub="From the verified workload identity"/>
+          {[["verified","Verified binding for issuer, audience, subject and environment","Attributed to the agent and deployment"],
+            ["candidate","Unbound workload declares an agent name","Discovery review · not counted"],
+            ["unattributed","Authenticated, no mapping, or binding not active","Reported · never an agent"],
+            ["denied","Invalid, expired or missing token","Rejected before upstream · never an agent"]].map(([k,ev,res])=>(
+            <div key={k} style={{display:"grid",gridTemplateColumns:"92px 1fr",gap:8,padding:"6px 0",borderTop:`1px solid ${T.border}`,fontSize:12,alignItems:"center"}}>
+              <SgwCallerPill res={k}/><span style={{color:T.textSub}}>{ev} · {res}</span></div>))}
+        </div></Card2>
+      </div>
+      <div style={{display:"flex",gap:8,alignItems:"center"}}>
+        <div style={{width:180}}><SLSelect value={fk} onChange={e=>setFk(e.target.value)} placeholder="All traffic types" options={Object.keys(SGW_KIND).map(k=>({v:k,l:SGW_KIND[k].l}))}/></div>
+        <div style={{width:180}}><SLSelect value={fc} onChange={e=>setFc(e.target.value)} placeholder="All callers" options={Object.keys(SGW_CALLER).map(k=>({v:k,l:SGW_CALLER[k].l}))}/></div>
+        <label style={{display:"flex",gap:6,alignItems:"center",fontSize:12,color:T.textSub,cursor:"pointer"}}><input type="checkbox" checked={syn} onChange={e=>setSyn(e.target.checked)}/>Show synthetic tests</label>
+      </div>
+      <AiTable cols={["Time","Route","Type","Operation","Caller","Destination","Outcome","Duration","Tokens"]} empty={rows.length?null:"No traffic"}>
+        {rows.map((e,i)=>{ const o = SGW_OUTCOME[e.outcome]; return (
+          <tr key={i} style={aiTr}>
+            <td style={{...akgTd,whiteSpace:"nowrap"}}>{e.at}{e.synthetic&&<div style={{fontSize:10.5,color:T.textMuted}}>Synthetic</div>}</td>
+            <td style={akgTd}><span style={akgMono}>{e.route}</span></td>
+            <td style={akgTd}><SgwKindPill k={e.kind}/></td>
+            <td style={akgTd}><span style={akgMono}>{e.op}</span>{e.note&&<div style={{fontSize:11,color:T.textMuted}}>{e.note}</div>}</td>
+            <td style={akgTd}><SgwCallerPill res={e.caller.res}/>
+              <div style={{fontSize:11.5,marginTop:3}}>{e.caller.res==="verified"
+                ? <><AiLink name={e.caller.agent} ai onAsset={onAsset}/><div style={{fontSize:11,color:T.textMuted}}>{e.caller.deployment} · {e.caller.ref}</div></>
+                : <span style={{color:T.textMuted}}>{e.caller.principal||""}{e.caller.why?`${e.caller.principal?" · ":""}${e.caller.why}`:""}</span>}</div></td>
+            <td style={akgTd}>{e.kind==="a2a"&&e.target!=="Not contacted" ? <AiLink name={e.target} ai onAsset={onAsset}/> : e.target}</td>
+            <td style={akgTd}><span style={{color:o.c,fontWeight:600}}>{o.l}</span><div style={{fontSize:11,color:T.textMuted}}>HTTP {e.status}</div></td>
+            <td style={akgTd}>{e.ms} ms</td>
+            <td style={akgTd}>{e.tokens?`${e.tokens.in} / ${e.tokens.out}`:"—"}</td>
+          </tr>); })}
+      </AiTable>
+    </div>
+  );
+};
+
+// ── Register an agent and bind one deployment to a workload identity.
+const AGENT_EAI_REGISTRY = [
+  {ns:"solix-eai", extId:"agt-1042", name:"Invoice Matching Agent", platform:"Custom · LangGraph", model:"GPT-4o", domain:"Finance", purpose:"Invoice three-way match", personalData:false,
+   description:"Matches supplier invoices to purchase orders and receipts.", depId:"inv-match-prod", env:"Production", version:"1.1.0"},
+  {ns:"solix-eai", extId:"agt-0977", name:"Claims Review Agent", platform:"Custom · LangGraph", model:"Claude Sonnet 5.5", domain:"Finance", purpose:"Insurance claim review", personalData:true,
+   description:"Reviews incoming insurance claims against policy terms.", depId:"claims-prod", env:"Production", version:"0.8.0"},
+];
+let _agentsVer = 0; const _agentsSubs = new Set();
+const agentsBump = () => { _agentsVer++; _agentsSubs.forEach(f=>f()); };
+const useAgentsVer = () => { const [,f] = useState(0); useEffect(()=>{ const s=()=>f(x=>x+1); _agentsSubs.add(s); return ()=>_agentsSubs.delete(s); },[]); return _agentsVer; };
+const AGENT_REG_SECTIONS = ["Source","Agent","Deployment","Workload binding","Review"];
+const AGENT_PLATFORMS = ["Custom · LangGraph","Microsoft Copilot Studio","Amazon Bedrock Agents","Snowflake Cortex Agents","Databricks Mosaic AI","Google Vertex AI Agent Builder","Salesforce Agentforce"];
+const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
+  const [cur, setCur] = useState(0);
+  const [done, setDone] = useState(null);
+  const [test, setTest] = useState(null);
+  const [d, setD] = useState({source:"manual", extId:"", name:"", description:"", platform:AGENT_PLATFORMS[0], model:"", purpose:"", personalData:false,
+    owner:"", steward:"", domain:"", depId:"", env:"Production", region:"us-east-1", version:"", issuer:SGW_IDP.issuer, audience:SGW_IDP.audience, subject:"", validTo:"2027-11-30"});
+  const up = k => v => setD(x=>({...x,[k]:v}));
+  const people = [...new Set(ASSETS.flatMap(a=>[...(a.owners||[]),...(a.stewards||[])]).filter(Boolean))].sort();
+  const domains = [...new Set(ASSETS.map(a=>a.domain).filter(Boolean))].sort();
+  const pickEai = id => { const e = AGENT_EAI_REGISTRY.find(x=>x.extId===id); if(!e){ up("extId")(""); return; }
+    setD(x=>({...x, extId:id, name:e.name, description:e.description, platform:e.platform, model:e.model, domain:e.domain, purpose:e.purpose, personalData:e.personalData, depId:e.depId, env:e.env, version:e.version})); };
+  const existing = d.name.trim() && ASSETS.find(a=>a.type==="AI Agent" && a.name.toLowerCase()===d.name.trim().toLowerCase());
+  const conflict = d.subject.trim() && Object.entries(AGENT_DEPLOYMENTS).flatMap(([ag,ds])=>ds.map(x=>({...x,ag}))).find(x=>x.principal===d.subject.trim() && x.env===d.env && (x.binding==="verified"||x.binding==="pending"));
+  const err = existing ? `${existing.name} is already registered · open it to add a deployment` : !d.name.trim() ? "Enter an agent name" : !d.owner ? "Select an owner"
+    : !d.domain ? "Select a domain" : !d.depId.trim() ? "Enter a deployment ID" : !d.subject.trim() ? "Enter the workload subject"
+    : conflict ? `${d.subject.trim()} is already bound to ${conflict.ag} in ${conflict.env}` : null;
+  const ref = `bind-${30+Object.values(AGENT_DEPLOYMENTS).flat().length}-v1`;
+  const register = () => {
+    const name = d.name.trim(), id = 8100 + ASSETS.length;
+    AGENT_META[name] = {platform:d.platform, model:d.model||"—", identity:`Service principal · ${d.subject.trim()}`, gateway:AI_NATIVE_GW, firstSeen:"—",
+      lastActive:"No gateway activity observed", purpose:{text:d.purpose||"—", personalData:d.personalData}, tools:[], uses:[],
+      registration:d.source==="eai"?{ns:"solix-eai", extId:d.extId}:{ns:"edg", extId:null}};
+    AGENT_DEPLOYMENTS[name] = [{id:d.depId.trim(), env:d.env, region:d.region, version:d.version||"—", principal:d.subject.trim(), binding:"pending", ref, since:"2026-11-30", last:null, issuer:d.issuer, audience:d.audience}];
+    const a = {id, name, type:"AI Agent", cert:"Draft", quality:0, usage:"", updated:"Just now", tier:2, rows:"—", size:"—", tags:[], service:"solixgateway", connectionLabel:"Solix AI Gateway",
+      domain:d.domain, owner:d.owner, owners:[d.owner], steward:d.steward||d.owner, stewards:[d.steward||d.owner], db:`${AI_NATIVE_GW} · ${d.platform}`, description:d.description};
+    ASSETS.push(a); agentsBump(); setDone(a);
+    onToast&&onToast(`${name} registered · binding ${ref} pending approval`,"success");
+  };
+  const approve = () => { const dep = AGENT_DEPLOYMENTS[done.name][0]; dep.binding = "verified"; agentsBump(); setTest(null); onToast&&onToast(`Binding ${dep.ref} approved`,"success"); };
+  const sendTest = () => { const dep = AGENT_DEPLOYMENTS[done.name][0]; const c = sgwResolveCaller(dep.principal);
+    const ev = {at:"just now", route:"openai-chat", kind:"llm", op:"chat.completions", caller:c, target:"gpt-4o", outcome:"success", status:200, ms:880, tokens:{in:12,out:6}, synthetic:true, rev:_sgw.revision};
+    sgwSet(x=>({...x, traffic:[ev,...x.traffic]})); setTest(ev); };
+  if(done){ const dep = AGENT_DEPLOYMENTS[done.name][0]; const llm = sgwAllRoutes(_sgw.applied).filter(r=>sgwKind(r)==="llm"); const mcp = sgwAllRoutes(_sgw.applied).filter(r=>sgwKind(r)==="mcp");
+    return (
+      <CtxDrawer title={`${done.name} registered`} sub={`Deployment ${dep.id} · ${dep.env}`} onClose={onClose} width={620}
+        footer={<><Btn ghost onClick={onClose}>Close</Btn><Btn variant="primary" onClick={()=>{ onClose(); onAsset&&onAsset(done); }}>Open agent</Btn></>}>
+        <Card2><div style={{padding:"12px 14px"}}>
+          <SH title="Workload binding" action={dep.binding==="pending"&&<Btn small variant="primary" onClick={approve}>Approve binding</Btn>}/>
+          <DbtProps rows={[["Binding",<span style={{display:"inline-flex",gap:6,alignItems:"center"}}><AgentBindingPill b={dep.binding}/>{dep.ref}</span>],
+            ["Issuer",dep.issuer],["Audience",dep.audience],["Subject",dep.principal],["Environment",dep.env]]}/>
+        </div></Card2>
+        <Card2><div style={{padding:"12px 14px"}}>
+          <SH title="Endpoints"/>
+          <DbtProps rows={[
+            ...llm.map(r=>[`Model base URL · ${r.name}`, <span style={akgMono}>{`https://${r.hostname}${r.matches[0].path.value.replace(/\/chat\/completions$|\/messages$/,"")}`}</span>]),
+            ...mcp.map(r=>[`MCP server URL · ${r.name}`, <span style={akgMono}>{`https://${r.hostname}${r.matches[0].path.value}`}</span>]),
+            ["Authorization", <span style={akgMono}>Bearer &lt;JWT · iss {dep.issuer} · aud {dep.audience} · sub {dep.principal}&gt;</span>]]}/>
+        </div></Card2>
+        <Card2><div style={{padding:"12px 14px"}}>
+          <SH title="Test" action={<Btn small onClick={sendTest}>Send test request</Btn>}/>
+          {!test ? <div style={{fontSize:12.5,color:T.textMuted}}>No test sent</div>
+            : <DbtProps rows={[["Route","openai-chat"],["Traffic type",<SgwKindPill k="llm"/>],
+                ["Caller",<span style={{display:"inline-flex",gap:8,alignItems:"center"}}><SgwCallerPill res={test.caller.res}/>{test.caller.res==="verified"?`${test.caller.agent} · ${test.caller.deployment}`:test.caller.why||test.caller.principal}</span>],
+                ["Recorded as","Synthetic · excluded from usage and agent counts"]]}/>}
+        </div></Card2>
+      </CtxDrawer>);
+  }
+  return (
+    <SgwRailDrawer title="Register agent" sections={AGENT_REG_SECTIONS} cur={cur} setCur={setCur} onClose={onClose}
+      footer={<>{cur>0&&<Btn ghost onClick={()=>setCur(cur-1)}>Back</Btn>}<span style={{flex:1}}/><Btn ghost onClick={onClose}>Cancel</Btn>
+        {cur<4 ? <Btn variant="primary" onClick={()=>setCur(cur+1)}>Next</Btn>
+               : <Btn variant="primary" disabled={!!err} title={err||undefined} onClick={register}>Register</Btn>}</>}>
+      {cur===0&&<>
+        <SLField label="Source"><SLSelect value={d.source} onChange={e=>{ up("source")(e.target.value); if(e.target.value==="manual") up("extId")(""); }} options={[{v:"manual",l:"Manual entry"},{v:"eai",l:"Solix EAI registry"}]}/></SLField>
+        {d.source==="eai"&&<SLField label="EAI agent"><SLSelect value={d.extId} onChange={e=>pickEai(e.target.value)} placeholder="Select agent"
+          options={AGENT_EAI_REGISTRY.map(e=>({v:e.extId, l:`${e.name} · ${e.extId}${ASSETS.some(a=>a.type==="AI Agent"&&a.name===e.name)?" · in EDG":""}`}))}/></SLField>}
+        {existing&&<div style={{fontSize:11.5,color:T.amber}}>{existing.name} is already in EDG</div>}
+      </>}
+      {cur===1&&<>
+        <SLField label="Name">{sgwIn(d.name, up("name"), "Invoice Matching Agent")}</SLField>
+        <SLField label="Description"><textarea value={d.description} onChange={e=>up("description")(e.target.value)} rows={2} style={{...ctxFieldStyle(),resize:"vertical"}}/></SLField>
+        <SgwGrid>
+          <SLField label="Platform"><SLSelect value={d.platform} onChange={e=>up("platform")(e.target.value)} options={AGENT_PLATFORMS}/></SLField>
+          <SLField label="Model">{sgwIn(d.model, up("model"), "GPT-4o")}</SLField>
+          <SLField label="Owner"><SLSelect value={d.owner} onChange={e=>up("owner")(e.target.value)} placeholder="Select owner" options={people}/></SLField>
+          <SLField label="Steward"><SLSelect value={d.steward} onChange={e=>up("steward")(e.target.value)} placeholder="Same as owner" options={people}/></SLField>
+          <SLField label="Domain"><SLSelect value={d.domain} onChange={e=>up("domain")(e.target.value)} placeholder="Select domain" options={domains}/></SLField>
+          <SLField label="Purpose">{sgwIn(d.purpose, up("purpose"), "Invoice three-way match")}</SLField>
+        </SgwGrid>
+        <div style={{display:"flex",alignItems:"center",gap:10,fontSize:12.5,color:T.textSub}}><Toggle on={d.personalData} onChange={()=>up("personalData")(!d.personalData)}/>Approved for personal data</div>
+      </>}
+      {cur===2&&<SgwGrid>
+        <SLField label="Deployment ID">{sgwIn(d.depId, up("depId"), "inv-match-prod", true)}</SLField>
+        <SLField label="Environment"><SLSelect value={d.env} onChange={e=>up("env")(e.target.value)} options={["Production","Staging","UAT","Development"]}/></SLField>
+        <SLField label="Region"><SLSelect value={d.region} onChange={e=>up("region")(e.target.value)} options={["us-east-1","us-west-2","eu-west-1"]}/></SLField>
+        <SLField label="Version">{sgwIn(d.version, up("version"), "1.0.0", true)}</SLField>
+        <SLField label="Gateway"><SLSelect value={AI_NATIVE_GW} onChange={()=>{}} options={[AI_NATIVE_GW]}/></SLField>
+      </SgwGrid>}
+      {cur===3&&<>
+        <SLField label="Issuer">{sgwIn(d.issuer, up("issuer"), "", true)}</SLField>
+        <SgwGrid>
+          <SLField label="Audience">{sgwIn(d.audience, up("audience"), "", true)}</SLField>
+          <SLField label="Subject">{sgwIn(d.subject, up("subject"), "wl-inv-match-prod", true)}</SLField>
+          <SLField label="Valid until">{sgwIn(d.validTo, up("validTo"), "2027-11-30", true)}</SLField>
+          <SLField label="Approval"><SLSelect value="steward" onChange={()=>{}} options={[{v:"steward",l:"Steward approves"}]}/></SLField>
+        </SgwGrid>
+        {conflict&&<div style={{fontSize:11.5,color:T.rose}}>Conflict · {d.subject.trim()} is bound to {conflict.ag} in {conflict.env} ({conflict.ref})</div>}
+      </>}
+      {cur===4&&<>
+        <DbtProps rows={[["Source",d.source==="eai"?`Solix EAI · ${d.extId}`:"Manual entry"],["Agent",d.name||"—"],["Owner",d.owner||"—"],["Domain",d.domain||"—"],
+          ["Platform",`${d.platform}${d.model?` · ${d.model}`:""}`],["Deployment",`${d.depId||"—"} · ${d.env} · ${d.region}`],
+          ["Workload identity",`${d.subject||"—"} · aud ${d.audience}`],["Binding",`${ref} · pending approval`],["Status","Draft"]]}/>
+        {err&&<div style={{fontSize:11.5,color:T.rose,marginTop:10}}>{err}</div>}
+      </>}
+    </SgwRailDrawer>
   );
 };
 
@@ -31844,7 +32644,7 @@ const AkgActionsMenu = ({asset, onToast})=>{
 };
 
 const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}) => {
-  const [tab,        setTab]       = useState("overview");
+  const [tab,        setTab]       = useState(asset._tab||"overview");
   const [selCol,     setSelCol]    = useState(null);
   const [colPanelTab,setColPanelTab]=useState("overview");
   const [data,         setData]        = useState({...asset,owners:asset.owners||[asset.owner],stewards:asset.stewards||(asset.steward?[asset.steward]:[]),tags:[...(asset.tags||[])]});
@@ -31976,7 +32776,9 @@ const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}
         ...(asset.type==="AI Agent"||asset.type==="MCP Server"?[{key:"aitools",label:"Tools"}]:[]),
         ...(asset.type==="AI Agent"||asset.type==="MCP Tool"?[{key:"aidata",label:"Data Used"},{key:"lineage",label:"Lineage"}]:[]),
         ...(asset.type==="AI Agent"&&aiIsNative((AGENT_META[asset.name]||{}).gateway)?[{key:"aidecisions",label:"Decisions"}]:[]),
-        ...(asset.type==="AI Gateway"?[{key:"airoutes",label:"Routes"},...(aiIsNative(asset.name)?[{key:"aidecisions",label:"Decisions"}]:[])]:[]),
+        ...(asset.type==="AI Gateway"?(aiIsNative(asset.name)
+          ? [{key:"gwconfig",label:"Configuration"},{key:"gwtraffic",label:"Traffic"},{key:"aidecisions",label:"Decisions"}]
+          : [{key:"airoutes",label:"Routes"}]):[]),
         {key:"kg",label:"Knowledge Graph"},
         {key:"customprops",label:"Custom Properties"},
         {key:"activity",label:"Audit Logs"},
@@ -32174,6 +32976,8 @@ const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}
         {tab==="aitools"     && isAI && <AiToolsPanel asset={data} onAsset={onAsset}/>}
         {tab==="aidata"      && isAI && <AiDataUsedPanel asset={data} onAsset={onAsset}/>}
         {tab==="airoutes"    && isAI && <AiRoutesPanel asset={data} onAsset={onAsset}/>}
+        {tab==="gwconfig"    && isAI && <SgwConfigPanel onToast={onToast}/>}
+        {tab==="gwtraffic"   && isAI && <SgwTrafficPanel onAsset={onAsset}/>}
         {tab==="aidecisions" && isAI && <AiDecisionsPanel asset={data} onAsset={onAsset} onNav={onNav}/>}
         {tab==="akgtables"   && isAKG && <AkgTablesPanel asset={data} onAsset={onAsset}/>}
         {tab==="akgrels"     && isAKG && <AkgRelationshipsPanel asset={data}/>}
