@@ -262,16 +262,21 @@ export function toOssie(ont, ctx) {
   // Mapping document: each bound class to its key expression; properties and
   // relationships as link mappings to DATASET.FIELD expressions.
   const bs = bindings(o, ctx);
+  // A class realised by several tables gets one link mapping per table: that
+  // table's key, and only the fields and relationship columns of that table.
   const cm = (o.classes || []).map((c) => {
-    const cb = bs.find((b) => b.kind === "class" && b.classId === c.id && b.table); if (!cb) return null;
-    const keyExpr = `${cb.table}.${(cb.keys || [])[0] || "ID"}`;
-    const children = [
-      ...bs.filter((b) => b.kind === "property" && b.classId === c.id && b.column).map((b) => {
-        const p = (c.props || []).find((x) => x.id === b.propId); return p ? { relationship: propSlug(p.name), object_mapping: { expression: `${b.table}.${b.column}` } } : null; }),
-      ...bs.filter((b) => b.kind === "relationship" && b.classId === c.id && b.column).map((b) => {
-        const r = (o.rels || []).find((x) => x.id === b.relId); return r ? { relationship: propSlug(r.name), object_mapping: { concept: cname(r.to), expression: `${b.table}.${b.column}` } } : null; }),
-    ].filter(Boolean);
-    return { concept: ossieName(c.name), link_mappings: [{ object_mapping: { expression: keyExpr }, children: children.length ? children : undefined }] };
+    const cbs = bs.filter((b) => b.kind === "class" && b.classId === c.id && b.table); if (!cbs.length) return null;
+    const links = cbs.map((cb) => {
+      const keyExpr = `${cb.table}.${(cb.keys || [])[0] || "ID"}`;
+      const children = [
+        ...bs.filter((b) => b.kind === "property" && b.classId === c.id && b.column && b.table === cb.table).map((b) => {
+          const p = (c.props || []).find((x) => x.id === b.propId); return p ? { relationship: propSlug(p.name), object_mapping: { expression: `${b.table}.${b.column}` } } : null; }),
+        ...bs.filter((b) => b.kind === "relationship" && b.classId === c.id && b.column && b.table === cb.table).map((b) => {
+          const r = (o.rels || []).find((x) => x.id === b.relId); return r ? { relationship: propSlug(r.name), object_mapping: { concept: cname(r.to), expression: `${b.table}.${b.column}` } } : null; }),
+      ].filter(Boolean);
+      return { object_mapping: { expression: keyExpr }, children: children.length ? children : undefined };
+    });
+    return { concept: ossieName(c.name), link_mappings: links };
   }).filter(Boolean);
   const mapping = { version: OSSIE_ONTOLOGY_VERSION, name: `${ossieName(o.name)}Mapping`, description: `Catalog bindings of ${o.name}`,
     ontology_ref: { name: ossieName(o.name) }, semantic_model_ref: { name: `${ossieName(o.name)}Catalog` }, concept_mappings: cm };

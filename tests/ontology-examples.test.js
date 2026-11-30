@@ -54,3 +54,18 @@ test("examples: values reach the OWL file and the class defined by a value", () 
     assert.ok(/owl:hasValue|owl#hasValue/.test(owl), o.name);
   }
 });
+
+test("Ossie mapping: a class from several tables gets one link per table, each with its own fields", () => {
+  const { mapping } = M.toOssie(o2c, ctx);
+  const cust = mapping.slice(mapping.indexOf("- concept: Customer"), mapping.indexOf("- concept: Order\n"));
+  const links = cust.split(/\n {6}- object_mapping:/).slice(1);
+  assert.equal(links.length, 2);
+  assert.match(links[0], /CUSTOMERS\.CUSTOMER_ID/); assert.doesNotMatch(links[0], /CRM_ACCOUNTS/);
+  assert.match(links[1], /CRM_ACCOUNTS\.ACCOUNT_ID/); assert.match(links[1], /CRM_ACCOUNTS\.ACCOUNT_NAME/); assert.doesNotMatch(links[1], /CUSTOMERS\./);
+});
+
+test("OWL file holds meaning only: no tables or columns", () => {
+  const owl = M.toRdfXml(M.owlTriples(o2c));
+  for (const t of ["CUSTOMERS.", "CRM_ACCOUNTS", "BUYER_ID", "edg:"]) assert.ok(!owl.includes(t), t);
+  assert.ok(owl.includes("owl#ObjectProperty") && owl.includes("owl#DatatypeProperty") && owl.includes("owl:hasKey"));
+});
