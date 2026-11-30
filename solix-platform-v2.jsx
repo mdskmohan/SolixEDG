@@ -44941,13 +44941,13 @@ const SLBuilderDrawer = ({open, onClose, onSave, metrics, dims, facts, entities,
 
                 {m.type==="simple" && <div style={{display:"flex",gap:14}}>
                   <div style={{flex:1}}><SLField label="Aggregation"><SLSelect value={m.agg} onChange={e=>patch({agg:e.target.value})} options={SL_AGGS}/></SLField></div>
-                  <div style={{flex:1}}><SLField label="Measure"
-                    hint={ent && entFacts.length===0
-                      ? `No measures declared on ${ent.name}. Add one under Definitions → Fields first — a metric adds up a measure.`
-                      : "The row-level number this metric aggregates."}>
+                  <div style={{flex:1}}><SLField label="Column"
+                    hint="Declared measures first, then the table's other columns. Count works on any column.">
                     <SLSelect value={m.col} onChange={e=>patch({col:e.target.value})}
-                      placeholder={ent?(entFacts.length?"Select a measure":"No measures on this dataset"):"Pick a dataset first"}
-                      options={entFacts.map(x=>({v:x.column,l:`${x.name} — ${x.column}${x.additive?"":" · not additive"}`}))}/></SLField></div>
+                      placeholder={ent?"Select a column":"Select a dataset first"}
+                      options={[...entFacts.map(x=>({v:x.column,l:`${x.name} — ${x.column}${x.additive?"":" · not additive"}`})),
+                        ...tableCols.filter(c=>!entFacts.some(f=>f.column===c.name) && (/count/.test(m.agg||"") || /INT|NUMERIC|NUMBER|DECIMAL|FLOAT|DOUBLE|REAL|MONEY/i.test(c.type||"")))
+                          .map(c=>({v:c.name,l:`${c.name} — ${c.type}`}))]}/></SLField></div>
                 </div>}
 
                 {m.type==="ratio" && <>
@@ -48654,34 +48654,42 @@ const OaiSettings = () => {
   </>);
 };
 
+// A labelled block inside the model drawer. Defined once, outside the drawer, so the
+// inputs inside it keep their identity (and their focus) while the user types.
+const SLMField = ({label,hint,children}) => (
+  <div style={{marginBottom:14}}>
+    <div style={{fontSize:11.5,fontWeight:600,color:T.textSub,marginBottom:5}}>{label}</div>
+    {children}
+    {hint&&<div style={{fontSize:11,color:T.textMuted,marginTop:4,lineHeight:1.5}}>{hint}</div>}
+  </div>
+);
+const SL_JOIN_TYPE_SHORT = [{v:"left_outer", l:"Left outer"}, {v:"inner", l:"Inner"}];
+
 const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existingRels, onToast, seed}) => {
   const isEdit = !!model;
   const SECTIONS = [
-    {k:"identity", l:"Identity",  d:"What it is called, and who owns it"},
-    {k:"assets",   l:"Datasets",  d:"The catalogue assets this model is built from"},
-    {k:"joins",    l:"Joins",     d:"How those tables connect"},
-    {k:"fields",   l:"Fields",    d:"What each column is used as"},
-    {k:"metrics",  l:"Metrics",   d:"The numbers this model is for"},
-    {k:"review",   l:"Review",    d:isEdit?"What will change":"What will be created"},
+    {k:"identity", l:"Identity",  d:"Name, domain, owner"},
+    {k:"assets",   l:"Datasets",  d:"Tables the model is built from"},
+    {k:"joins",    l:"Joins",     d:"How the tables connect"},
+    {k:"fields",   l:"Fields",    d:"Dimensions and measures"},
+    {k:"metrics",  l:"Metrics",   d:"The numbers the model computes"},
+    {k:"review",   l:"Review",    d:isEdit?"Changes":"Summary"},
   ];
   const [sec, setSec] = useState("identity");
   const [d, setD]     = useState(null);
   const [q, setQ]     = useState("");
   const [srcF, setSrcF] = useState("all");
   const [domF, setDomF] = useState("all");
-  const [nj, setNj]   = useState({from:"",fromCol:"",to:"",toCol:"",pairs:[{from:"",to:""}]});
   // Adding a field or a metric opens the SAME editor used everywhere else, stacked
   // on top of this one. One object, one form, wherever you reach it from.
   const [metricOpen, setMetricOpen] = useState(false);
   const [fieldEdit,  setFieldEdit]  = useState(null);   // {field} | "new" | null
-  const smai = useSmai();
 
   useEffect(()=>{ if(!open) return;
     setSec("identity"); setQ(""); setSrcF("all"); setDomF("all");
-    setNj({from:"",fromCol:"",to:"",toCol:"",pairs:[{from:"",to:""}]});
     if(!model){
-      const base = {name:"",desc:"",domain:"Finance",owner:"",steward:"",targets:[],assetIds:[],joins:[],fields:{},fieldMeta:{},metrics:[],
-                    ai:null, keyOverrides:{}, hierarchies:[]};
+      const base = {name:"",desc:"",domain:"Finance",owner:"",steward:"",assetIds:[],joins:[],fields:{},fieldMeta:{},metrics:[],
+                    keyOverrides:{}, hierarchies:[]};
       // Opened from Import: the converted definition becomes the starting draft.
       if(seed && seed.datasets){
         const pool0 = slModellableAssets();
@@ -48699,15 +48707,18 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
       setMetricOpen(false); setFieldEdit(null);
       return;
     }
-    // An existing model is described by the same four things, so it is loaded into the
-    // same shape: its datasets become the assets they came from, and its joins are the
-    // relationships between them.
+    // An existing model opens with everything it already has: its datasets, its joins,
+    // the dimensions and measures declared on its datasets, and its metrics.
     const ids = model.entityIds||[];
     const assetIds = ids.map(id=>((existingEntities||[]).find(e=>e.id===id)||{}).assetId).filter(x=>x!=null);
+    const fields = {}, fieldMeta = {};
+    (_slState.dims||[]).filter(x=>ids.includes(x.entity)&&x.column).forEach(x=>{ const fid=`${x.entity}.${x.column}`; fields[fid]="dimension"; fieldMeta[fid]={...x}; });
+    (_slState.facts||[]).filter(x=>ids.includes(x.entity)&&x.column).forEach(x=>{ const fid=`${x.entity}.${x.column}`; fields[fid]="measure"; fieldMeta[fid]={...x}; });
     setD({name:model.name||"", desc:model.desc||"", domain:model.domain||"Finance",
-          owner:model.owner||"", steward:model.steward||"", targets:[...(model.targets||[])],
-          assetIds, joins:(existingRels||[]).filter(r=>ids.includes(r.from)&&ids.includes(r.to)).map(r=>({...r})),
-          fields:{}, metrics:[], ai:null, keyOverrides:{}, hierarchies:[...(model.hierarchies||[])]});
+          owner:model.owner||"", steward:model.steward||"",
+          assetIds, joins:(existingRels||[]).filter(r=>ids.includes(r.from)&&ids.includes(r.to)).map(r=>({...r, fromKeys:slFromCols(r), toKeys:slToCols(r)})),
+          fields, fieldMeta, metrics:(_slState.metrics||[]).filter(m=>m.model===model.id).map(m=>({...m})),
+          keyOverrides:{}, hierarchies:[...(model.hierarchies||[])]});
     setMetricOpen(false); setFieldEdit(null);
   },[open, model]);
   if(!open || !d) return null;
@@ -48727,49 +48738,54 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
     const r = slEntityForAsset(a, existingEntities);
     const ko = (d.keyOverrides||{})[r.entity.id];
     return {asset:a, created:r.created,
-      entity: ko ? {...r.entity, key:ko[0], keys:ko, keyStrong:false, evidence:`${ko.join(" + ")} · accepted AI suggestion`} : r.entity};
+      entity: ko ? {...r.entity, key:ko[0], keys:ko, keyStrong:false} : r.entity};
   }).filter(Boolean);
   const entOf = (eid) => (derived.find(x=>x.entity.id===eid)||{}).entity;
 
-  const toggleAsset = (id) => setD(p=>({...p,
-    assetIds: p.assetIds.includes(id) ? p.assetIds.filter(x=>x!==id) : [...p.assetIds, id],
-    joins: p.assetIds.includes(id) ? p.joins.filter(j=>{
-      const e = slEntityForAsset(pool.find(x=>x.id===id), existingEntities).entity;
-      return j.from!==e.id && j.to!==e.id;
-    }) : p.joins,
-  }));
+  const toggleAsset = (id) => setD(p=>{
+    if(!p.assetIds.includes(id)) return {...p, assetIds:[...p.assetIds, id]};
+    const e = slEntityForAsset(pool.find(x=>x.id===id), existingEntities).entity;
+    return {...p, assetIds:p.assetIds.filter(x=>x!==id), joins:p.joins.filter(j=>j.from!==e.id && j.to!==e.id)};
+  });
 
-  const njPairs = nj.pairs || [{from:nj.fromCol||"", to:nj.toCol||""}];
-  const setPair = (i, side, v) => setD2(p=>({...p, pairs: njPairs.map((x,j)=>j===i?{...x,[side]:v}:x)}));
-  const setD2 = (fn) => setNj(p=>fn({...p, pairs:p.pairs||[{from:p.fromCol||"", to:p.toCol||""}]}));
-  const full = njPairs.filter(p=>p.from && p.to);
-  // Fan-out is decided by the LAST pair that completes the key, so the check runs on
-  // the whole set rather than on whichever pair happened to be typed first.
-  const jCheck = nj.from && nj.to && full.length
-    ? slCheckJoin(entOf(nj.from), full[full.length-1].from, entOf(nj.to), full[full.length-1].to) : null;
-  const addJoin = () => {
-    if(!nj.from||!nj.to||!full.length){ onToast&&onToast("Pick both sides of the join.","error"); return; }
-    setD(p=>({...p, joins:[...p.joins, {id:"r_"+Date.now(), from:nj.from, to:nj.to,
-      fromKeys:full.map(x=>x.from), toKeys:full.map(x=>x.to),
-      fromKey:full[0].from, toKey:full[0].to,
-      cardinality:"many_to_one", filterDirection:"single", fanOutSafe:!(jCheck&&jCheck.fanOut),
-      note:`Declared by hand${full.length>1?` on ${full.length} column pairs`:""}. ${jCheck&&jCheck.fanOut?"Flagged: the right-hand column is not unique.":"Checked against column profiles."}`}]}));
-    setNj({from:"",fromCol:"",to:"",toCol:"",pairs:[{from:"",to:""}]});
-    onToast&&onToast("Join added","success");
+  // ── Joins: an editable list. Each row is one join between two tables; add as many
+  //    rows as the tables need, so three or more tables chain naturally.
+  const jPairs = (j) => { const a = j.fromKeys||[], b = j.toKeys||[]; const n = Math.max(a.length, b.length, 1);
+    return Array.from({length:n}, (_,i)=>({from:a[i]||"", to:b[i]||""})); };
+  const jFull  = (j) => jPairs(j).filter(p=>p.from && p.to);
+  const jCheckOf = (j) => { const f = jFull(j); return j.from && j.to && f.length ? slCheckJoin(entOf(j.from), f[f.length-1].from, entOf(j.to), f[f.length-1].to) : null; };
+  const setJoin = (id, patch) => setD(p=>({...p, joins:p.joins.map(j=>j.id===id?{...j, ...patch}:j)}));
+  const setJoinPairs = (id, pairs) => setJoin(id, {fromKeys:pairs.map(x=>x.from), toKeys:pairs.map(x=>x.to)});
+  // Picking the right-hand table pre-fills the column pair when the left table has a
+  // column named like the right table's key — the usual foreign-key shape.
+  const pickTo = (j, to) => {
+    const te = entOf(to), fe = entOf(j.from);
+    const hasPair = jFull(j).length>0;
+    let pairs = jPairs(j);
+    if(te && fe && !hasPair){
+      const fcols = (SCHEMA[fe.table]||[]).map(c=>c.name);
+      const hit = slKeys(te).find(k=>fcols.includes(k));
+      if(hit) pairs = [{from:hit, to:hit}];
+    }
+    setJoin(j.id, {to, fromKeys:pairs.map(x=>x.from), toKeys:pairs.map(x=>x.to)});
   };
+  const addJoin = () => {
+    const joined = new Set(d.joins.flatMap(j=>[j.from, j.to]).filter(Boolean));
+    const firstLoose = derived.find(x=>!joined.has(x.entity.id));
+    setD(p=>({...p, joins:[...p.joins, {id:"r_"+Date.now().toString(36)+Math.random().toString(36).slice(2,5),
+      from: firstLoose ? firstLoose.entity.id : "", to:"", joinType:"left_outer", fromKeys:[""], toKeys:[""],
+      cardinality:"many_to_one", filterDirection:"single"}]}));
+  };
+  const completeJoins = d.joins.filter(j=>j.from && j.to && jFull(j).length);
+  const draftJoinsIncomplete = d.joins.length - completeJoins.length;
+  const joinedIds = new Set(completeJoins.flatMap(j=>[j.from, j.to]));
+  const unjoined = derived.length>1 ? derived.filter(x=>!joinedIds.has(x.entity.id)) : [];
+  const finalJoins = completeJoins.map(j=>{ const f = jFull(j); const ck = jCheckOf(j);
+    return {...j, fromKeys:f.map(x=>x.from), toKeys:f.map(x=>x.to), fromKey:f[0].from, toKey:f[0].to,
+      joinType:slJoinType(j), fanOutSafe:!(ck&&ck.fanOut),
+      note: j.note || `Declared by hand${f.length>1?` on ${f.length} column pairs`:""}. ${ck&&ck.fanOut?"Flagged: the right-hand column is not unique.":"Checked against column profiles."}`}; });
 
-  // Measures the user has just declared, which is what a metric can add up. Derived
-  // rather than stored, so going back and changing a role updates the list.
-  const measureChoices = Object.entries(d.fields||{})
-    .filter(([,role])=>role==="measure")
-    .map(([fid])=>{
-      const [entityId, column] = [fid.slice(0, fid.indexOf(".")), fid.slice(fid.indexOf(".")+1)];
-      const ent = (derived.find(x=>x.entity.id===entityId)||{}).entity;
-      return ent ? {entityId, column, entityName:ent.name} : null;
-    }).filter(Boolean);
-  const timeChoices = [...new Set(derived.flatMap(({entity})=>
-    (SCHEMA[entity.table]||[]).filter(c=>/DATE|TIMESTAMP/i.test(c.type)).map(c=>c.name)))];
-  // Datasets as the shared editors expect them — the ones this model will create,
+  // Datasets as the shared editors expect them — the ones this model will have,
   // not the ones already in the store.
   const draftEnts  = derived.map(x=>x.entity);
   const draftDims  = Object.entries(d.fields||{}).filter(([,r])=>r==="dimension")
@@ -48780,72 +48796,55 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
                     name:slPretty(fid.slice(fid.indexOf(".")+1)), additive:true, defaultAgg:"sum", ...(d.fieldMeta||{})[fid]}));
 
   const noKey = derived.filter(x=>!slKeys(x.entity).length);
-
-  // ── AI suggestions for this draft ──
-  const aiDecided = (d.ai && d.ai.decided) || {};
-  const aiMark = (key, feature, decision, label) => {
-    setD(p=>({...p, ai:{...p.ai, decided:{...p.ai.decided, [key]:decision}}}));
-    smaiDecide(feature, decision, label);
-  };
-  const runAI = () => {
-    const ents = derived.map(x=>x.entity);
-    const gen = SMAI.generateModel({entities:ents, domain:d.domain}, smaiCtx(ents));
-    setD(p=>({...p, ai:{...gen, decided:{}}}));
-    onToast&&onToast(`AI suggestions ready · ${gen.joins.length} join${gen.joins.length===1?"":"s"} · ${gen.fields.filter(f=>f.role&&f.role!=="key").length} field roles · ${gen.metrics.length} metric${gen.metrics.length===1?"":"s"}`,"success");
-  };
-  const liveIds = new Set(derived.map(x=>x.entity.id));
-  const aiJoins = d.ai ? d.ai.joins.filter(j=>!aiDecided["j:"+j.id] && liveIds.has(j.from) && liveIds.has(j.to)
-    && !d.joins.some(x=>x.from===j.from && x.to===j.to && x.fromKey===j.fromKey)) : [];
-  const aiMetrics = d.ai ? d.ai.metrics.filter(m=>!aiDecided["m:"+m.id] && liveIds.has(m.entity)) : [];
-  const aiHier = d.ai ? d.ai.hierarchies.filter(h=>!aiDecided["h:"+h.id] && !(d.hierarchies||[]).some(x=>x.name===h.name)) : [];
-  const aiGrains = d.ai ? Object.entries(d.ai.grains||{}).filter(([eid])=>!aiDecided["g:"+eid] && liveIds.has(eid) && !(d.keyOverrides||{})[eid]) : [];
-  const aiIdentity = d.ai && d.ai.identity && !aiDecided.identity ? d.ai.identity : null;
-  const aiFieldsPending = d.ai ? derived.filter(({entity})=>!aiDecided["f:"+entity.id] && d.ai.fields.some(f=>f.entity===entity.id && f.role && f.role!=="key")).length : 0;
-  const aiPending = aiJoins.length + aiMetrics.length + aiHier.length + aiGrains.length + (aiIdentity?1:0) + aiFieldsPending;
-  const acceptJoin = (j) => {
-    setD(p=>({...p, joins:[...p.joins, {id:"r_"+Date.now().toString(36)+Math.random().toString(36).slice(2,5), from:j.from, to:j.to,
-      fromKey:j.fromKey, toKey:j.toKey, fromKeys:j.fromKeys, toKeys:j.toKeys, cardinality:j.cardinality, filterDirection:"single",
-      fanOutSafe:j.fanOutSafe, note:j.note, prov:{by:"ai", conf:j.conf, why:j.why}}]}));
-    aiMark("j:"+j.id, "joins", "accepted", `${j.fromKey} = ${j.toKey}`);
-  };
-  const acceptFields = (eid, ename) => {
-    const fs = d.ai.fields.filter(f=>f.entity===eid && f.role!=="key");
-    setD(p=>({...p,
-      fields:{...p.fields, ...Object.fromEntries(fs.map(f=>[`${eid}.${f.column}`, f.role]))},
-      fieldMeta:{...(p.fieldMeta||{}), ...Object.fromEntries(fs.filter(f=>f.role).map(f=>[`${eid}.${f.column}`, {
-        name:f.name, desc:f.desc||"", synonyms:f.synonyms||[],
-        ...(f.role==="dimension" ? {type:f.dimType||"categorical"} : {defaultAgg:f.defaultAgg||"sum", additive:f.additive!==false}),
-        prov:{by:"ai", conf:f.conf, why:f.why}}]))},
-      ai:{...p.ai, decided:{...p.ai.decided, ["f:"+eid]:"accepted"}}}));
-    smaiDecide("fields", "accepted", `${fs.length} field roles on ${ename}`);
-  };
-  const acceptMetric = (m) => {
-    const id = "m_ai_"+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
-    setD(p=>({...p,
-      // A summed or averaged column becomes a measure; a counted key stays a key.
-      fields: m.type==="simple" && m.col && !/count/.test(m.agg||"") && !slKeys(entOf(m.entity)).includes(m.col)
-        ? {...p.fields, [`${m.entity}.${m.col}`]: p.fields[`${m.entity}.${m.col}`]||"measure"} : p.fields,
-      metrics:[...p.metrics, {id, name:m.name, type:m.type, entity:m.entity, agg:m.agg, col:m.col, numerator:m.numerator, denominator:m.denominator,
-        timeDim:m.timeDim, timeGrain:m.timeGrain||"day", filters:m.filters||[], dims:m.dims||[], unit:m.unit, definition:m.definition||"",
-        synonyms:m.synonyms||[], examples:[], status:"Draft", prov:{by:"ai", conf:m.conf, why:m.why, origin:m.origin}}]}));
-    aiMark("m:"+m.id, "metrics", "accepted", m.name);
-  };
-  const applyDraftFix = (i) => {
-    const f = i.fix;
-    if(f.kind==="setKey") setD(p=>({...p, keyOverrides:{...(p.keyOverrides||{}), [f.entityId]:f.keys}}));
-    if(f.kind==="removeJoin") setD(p=>({...p, joins:p.joins.filter(j=>j.id!==f.joinId)}));
-    if(f.kind==="setAgg") setD(p=>({...p, metrics:p.metrics.map(m=>m.id===f.metricId?{...m, agg:f.agg}:m)}));
-    smaiDecide("validation", "accepted", i.title);
-  };
   const ready = d.name.trim() && d.owner && d.assetIds.length>0 && noKey.length===0;
+  const notReady = !d.name.trim() ? "Give the model a name." : !d.owner ? "Pick an owner."
+    : d.assetIds.length===0 ? "Pick at least one dataset." : noKey.length ? "Every dataset needs a primary key." : "";
+  const secIdx = SECTIONS.findIndex(s=>s.k===sec);
+  const goTo = (i) => setSec(SECTIONS[Math.max(0, Math.min(SECTIONS.length-1, i))].k);
+  const last = secIdx===SECTIONS.length-1;
 
-  const Field = ({label,hint,children}) => (
-    <div style={{marginBottom:14}}>
-      <div style={{fontSize:11.5,fontWeight:600,color:T.textSub,marginBottom:5}}>{label}</div>
-      {children}
-      {hint&&<div style={{fontSize:11,color:T.textMuted,marginTop:4,lineHeight:1.5}}>{hint}</div>}
-    </div>
-  );
+  const save = () => onSave({
+    isEdit,
+    model: isEdit
+      ? {...model, name:d.name.trim(), desc:d.desc, domain:d.domain, owner:d.owner,
+         steward:d.steward||d.owner, entityIds:derived.map(x=>x.entity.id), hierarchies:d.hierarchies||[]}
+      : {id:"mdl_"+Date.now(), name:d.name.trim(), desc:d.desc, domain:d.domain, owner:d.owner,
+         steward:d.steward||d.owner, status:"Draft", entityIds:derived.map(x=>x.entity.id),
+         targets:[], lastPublished:null, created:new Date().toISOString().slice(0,10),
+         owners:[d.owner], stewards:[d.steward||d.owner], tags:[], terms:[], hierarchies:d.hierarchies||[],
+         sync:{enabled:false, targets:[], frequency:"daily", onDrift:"notify"}},
+    newEntities: derived.filter(x=>x.created).map(x=>x.entity),
+    joins: finalJoins,
+    entityIds: derived.map(x=>x.entity.id),
+    // The roles chosen on the Fields step, turned into the dimensions and
+    // measures the rest of the product already understands.
+    newDims: Object.entries(d.fields||{}).filter(([,r])=>r==="dimension").map(([fid])=>{
+      const ent = fid.slice(0, fid.indexOf(".")), col = fid.slice(fid.indexOf(".")+1);
+      return {id:`d_${ent}_${col}`, entity:ent, column:col, expr:"",
+              name:slPretty(col), type:slSuggestDimType(col), termId:null,
+              desc:((SCHEMA[(derived.find(x=>x.entity.id===ent)||{entity:{}}).entity.table]||[]).find(c=>c.name===col)||{}).desc||"",
+              // Anything refined in the field editor wins over the proposal.
+              ...((d.fieldMeta||{})[fid] || {})};
+    }),
+    newFacts: Object.entries(d.fields||{}).filter(([,r])=>r==="measure").map(([fid])=>{
+      const ent = fid.slice(0, fid.indexOf(".")), col = fid.slice(fid.indexOf(".")+1);
+      return {id:`f_${ent}_${col}`, entity:ent, column:col, expr:"", additive:true, defaultAgg:"sum",
+              name:slPretty(col),
+              desc:((SCHEMA[(derived.find(x=>x.entity.id===ent)||{entity:{}}).entity.table]||[]).find(c=>c.name===col)||{}).desc||"",
+              ...((d.fieldMeta||{})[fid] || {})};
+    }),
+    newMetrics: d.metrics.map(x=>({
+      ...x,
+      id:x.id, name:x.name, type:x.type||"simple", status:x.status||"Draft", termId:x.termId||null,
+      domain:x.domain||d.domain, owner:x.owner||d.owner, steward:x.steward||d.steward||d.owner, unit:x.unit||"count",
+      timeGrain:x.timeGrain||"day",
+      filters:x.filters||[], dims:x.dims||[], bindings:x.bindings||[], basedOn:x.basedOn||[],
+      formula:x.formula||"", expr:x.expr||"", examples:x.examples||[],
+      definition:x.definition || `${x.name} is the ${x.agg} of ${x.col}.`,
+    })),
+  });
+
+  const chk = (on) => <span style={{width:15,height:15,borderRadius:4,border:`1.5px solid ${on?T.accent:T.borderLight}`,background:on?T.accent:"transparent",color:"#fff",fontSize:10,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{on?"✓":""}</span>;
 
   return (
     <div style={{position:"fixed",inset:0,zIndex:1000,background:"rgba(0,0,0,.45)"}} onClick={onClose}>
@@ -48855,20 +48854,16 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
         <div style={{flexShrink:0,padding:"16px 22px",borderBottom:`1px solid ${T.border}`,display:"flex",alignItems:"center",justifyContent:"space-between"}}>
           <div>
             <div style={{fontSize:14.5,fontWeight:700,color:T.text}}>{isEdit?`Edit ${model.name}`:"New semantic model"}</div>
-            <div style={{fontSize:11.5,color:T.textMuted,marginTop:2}}>Pick the tables, declare how they join, say what each column is for.</div>
+            <div style={{fontSize:11.5,color:T.textMuted,marginTop:2}}>Step {secIdx+1} of {SECTIONS.length} · {SECTIONS[secIdx].l}</div>
           </div>
-          <div style={{display:"flex",alignItems:"center",gap:10}}>
-            {d.ai && aiPending>0 && <span style={{fontSize:11,color:T.violet,fontWeight:600}}>✦ {aiPending} to review</span>}
-            {smai.settings.enabled && <Btn small onClick={runAI} disabled={derived.length===0} title={derived.length?"":"Pick datasets first"}>✦ {d.ai?"Regenerate":"Generate with AI"}</Btn>}
-            <button onClick={onClose} style={{background:"transparent",border:"none",color:T.textMuted,cursor:"pointer",display:"flex"}}>{Ic.x(15)}</button>
-          </div>
+          <button onClick={onClose} style={{background:"transparent",border:"none",color:T.textMuted,cursor:"pointer",display:"flex"}}>{Ic.x(15)}</button>
         </div>
 
         <div style={{flex:1,display:"flex",overflow:"hidden"}}>
-          <div style={{width:212,flexShrink:0,borderRight:`1px solid ${T.border}`,background:T.bg,padding:"12px 0",overflowY:"auto"}}>
+          <div style={{width:200,flexShrink:0,borderRight:`1px solid ${T.border}`,background:T.bg,padding:"12px 0",overflowY:"auto"}}>
             {SECTIONS.map((s,i)=>{
               const on = sec===s.k;
-              const count = s.k==="assets" ? d.assetIds.length : s.k==="joins" ? d.joins.length : null;
+              const count = s.k==="assets" ? d.assetIds.length : s.k==="joins" ? completeJoins.length : s.k==="metrics" ? d.metrics.length : null;
               return (
                 <button key={s.k} onClick={()=>setSec(s.k)}
                   style={{width:"100%",textAlign:"left",padding:"10px 16px",background:on?T.bgActive:"transparent",border:"none",borderLeft:`2px solid ${on?T.accent:"transparent"}`,cursor:"pointer",display:"block"}}>
@@ -48884,38 +48879,18 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
           <div style={{flex:1,overflowY:"auto",padding:"20px 24px"}}>
 
             {sec==="identity" && <>
-              {aiIdentity && <SmaiCard title={aiIdentity.name} conf={aiIdentity.conf} why={aiIdentity.desc} acceptLabel="Use"
-                onAccept={()=>{ setD(p=>({...p, name:p.name||aiIdentity.name, desc:aiIdentity.desc})); aiMark("identity","descriptions","accepted",aiIdentity.name); }}
-                onDismiss={()=>aiMark("identity","descriptions","rejected",aiIdentity.name)}/>}
-              <Field label="Name" hint="Name it after the business area, not the tables underneath.">
-                <Input2 value={d.name} onChange={e=>setD({...d,name:e.target.value})} placeholder="e.g. Commerce Revenue"/></Field>
-              <Field label="What it is for">
-                <Input2 multiline rows={3} value={d.desc} onChange={e=>setD({...d,desc:e.target.value})} placeholder="Order-grain revenue for the commerce domain."/></Field>
+              <SLMField label="Name">
+                <Input2 value={d.name} onChange={e=>{ const v=e.target.value; setD(p=>({...p,name:v})); }} placeholder="e.g. Commerce Revenue"/></SLMField>
+              <SLMField label="Description">
+                <Input2 multiline rows={3} value={d.desc} onChange={e=>{ const v=e.target.value; setD(p=>({...p,desc:v})); }} placeholder="Order-grain revenue for the commerce domain."/></SLMField>
               <div style={{display:"flex",gap:12}}>
-                <div style={{flex:1}}><Field label="Domain"><SLSelect value={d.domain} onChange={e=>setD({...d,domain:e.target.value})} options={["Finance","Commerce","Product","Marketing","Platform","ML"]}/></Field></div>
-                <div style={{flex:1}}><Field label="Owner"><SLSelect value={d.owner} onChange={e=>setD({...d,owner:e.target.value})} placeholder="Select an owner" options={["sarah.kim","maya.chen","alex.wu","dev.patel","james.oh"]}/></Field></div>
+                <div style={{flex:1}}><SLMField label="Domain"><SLSelect value={d.domain} onChange={e=>{ const v=e.target.value; setD(p=>({...p,domain:v})); }} options={["Finance","Commerce","Product","Marketing","Platform","ML"]}/></SLMField></div>
+                <div style={{flex:1}}><SLMField label="Owner"><SLSelect value={d.owner} onChange={e=>{ const v=e.target.value; setD(p=>({...p,owner:v})); }} placeholder="Select an owner" options={["sarah.kim","maya.chen","alex.wu","dev.patel","james.oh"]}/></SLMField></div>
               </div>
-              <Field label="Steward"><SLSelect value={d.steward} onChange={e=>setD({...d,steward:e.target.value})} placeholder="Select a steward" options={["sarah.kim","maya.chen","alex.wu","dev.patel","james.oh"]}/></Field>
-              <Field label="Publishes to" hint="Where it is compiled and sent. Always a reviewed change set, never a live write. Can be left empty until there is something worth publishing.">
-                <div style={{display:"flex",flexDirection:"column",gap:6}}>
-                  {SL_PLAT_LIST.filter(p=>p.adapter==="ready").map(p=>{
-                    const on=(d.targets||[]).includes(p.k);
-                    return <button key={p.k} onClick={()=>setD({...d, targets: on?d.targets.filter(x=>x!==p.k):[...(d.targets||[]),p.k]})}
-                      style={{display:"flex",alignItems:"center",gap:9,padding:"8px 11px",background:on?T.bgActive:T.bgElevated,border:`1px solid ${on?T.accent+"55":T.border}`,borderRadius:8,cursor:"pointer",textAlign:"left"}}>
-                      <span style={{width:15,height:15,borderRadius:4,border:`1.5px solid ${on?T.accent:T.borderLight}`,background:on?T.accent:"transparent",color:"#fff",fontSize:10,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{on?"✓":""}</span>
-                      <span style={{fontSize:12,fontWeight:600,color:T.text}}>{p.label}</span>
-                      <span style={{fontSize:11,color:T.textMuted}}>{p.artifact}</span>
-                    </button>;
-                  })}
-                </div>
-              </Field>
+              <SLMField label="Steward"><SLSelect value={d.steward} onChange={e=>{ const v=e.target.value; setD(p=>({...p,steward:v})); }} placeholder="Select a steward" options={["sarah.kim","maya.chen","alex.wu","dev.patel","james.oh"]}/></SLMField>
             </>}
 
             {sec==="assets" && <>
-              <div style={{fontSize:11.5,color:T.textMuted,marginBottom:12,lineHeight:1.6,maxWidth:740}}>
-                Pick the tables this model is built from. For each one EDG reads the schema and the column profiles to work out the grain — what one row means — and shows you the evidence. Only tables and views with a known schema are listed; an object or a folder has no rows to count.
-              </div>
-
               <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10,flexWrap:"wrap"}}>
                 <div style={{flex:1,minWidth:200}}><Input2 placeholder="Search assets…" value={q} onChange={e=>setQ(e.target.value)} icon={Ic.search(12)}/></div>
                 <div style={{width:150}}><SLSelect value={srcF} onChange={e=>setSrcF(e.target.value)}
@@ -48925,168 +48900,94 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
               </div>
               <div style={{fontSize:11.5,color:T.textMuted,marginBottom:10}}>{shown.length} asset{shown.length===1?"":"s"} · {d.assetIds.length} selected</div>
 
-              <div style={{display:"flex",flexDirection:"column",gap:6,maxHeight:380,overflowY:"auto"}}>
+              <div style={{display:"flex",flexDirection:"column",gap:6}}>
                 {shown.map(a=>{
                   const on = d.assetIds.includes(a.id);
                   const k  = slDetectKey(a.name);
-                  const reused = (existingEntities||[]).find(e=>e.assetId===a.id);
                   return (
                     <button key={a.id} onClick={()=>toggleAsset(a.id)}
                       style={{display:"flex",alignItems:"center",gap:10,padding:"9px 12px",background:on?T.bgActive:T.bgElevated,border:`1px solid ${on?T.accent+"55":T.border}`,borderRadius:8,cursor:"pointer",textAlign:"left"}}>
-                      <span style={{width:15,height:15,borderRadius:4,border:`1.5px solid ${on?T.accent:T.borderLight}`,background:on?T.accent:"transparent",color:"#fff",fontSize:10,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{on?"✓":""}</span>
+                      {chk(on)}
                       <div style={{flex:1,minWidth:0}}>
                         <div style={{display:"flex",alignItems:"center",gap:7,flexWrap:"wrap"}}>
                           <span style={{fontSize:12.5,fontWeight:700,color:T.text}}>{a.name}</span>
                           <TypeBadge type={a.type}/>
-                          {reused && <span style={{fontSize:10,fontWeight:600,padding:"1px 6px",borderRadius:4,background:T.blueDim,color:T.blue,border:`1px solid ${T.blue}33`}}>already a dataset</span>}
                         </div>
                         <div style={{fontSize:10.5,color:T.textMuted,marginTop:2}}>{a.db}</div>
                       </div>
-                      <div style={{width:180,flexShrink:0,fontSize:10.5,color:k?T.green:T.amber,lineHeight:1.4}}>
-                        {k ? `grain: ${k.col}` : "no key detected"}
-                        <div style={{color:T.textMuted}}>{k?k.why:"cannot carry a grain"}</div>
-                      </div>
+                      <div style={{width:150,flexShrink:0,fontSize:10.5,color:k?T.textSub:T.amber}}>{k ? `Key: ${k.col}` : "No primary key"}</div>
                       <span style={{fontSize:10.5,color:T.textMuted,width:70,flexShrink:0}}>{a.domain}</span>
                     </button>
                   );
                 })}
               </div>
-
-              {derived.length>0 && <div style={{marginTop:16}}>
-                <div style={{fontSize:11.5,fontWeight:700,color:T.textSub,marginBottom:8}}>DATASETS EDG WILL CREATE</div>
-                {derived.map(({asset,entity,created})=>(
-                  <div key={entity.id} style={{background:T.bgSurface,border:`1px solid ${entity.key?T.border:T.amber+"55"}`,borderRadius:9,padding:"11px 13px",marginBottom:7}}>
-                    <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:3}}>
-                      <span style={{fontSize:12.5,fontWeight:700,color:T.text}}>{entity.name}</span>
-                      <span style={{fontSize:11,color:T.textMuted}}>from {asset.name}</span>
-                      {!created && <span style={{fontSize:10,fontWeight:600,padding:"1px 6px",borderRadius:4,background:T.blueDim,color:T.blue,border:`1px solid ${T.blue}33`}}>reused — shared with other models</span>}
-                    </div>
-                    <div style={{fontSize:11.5,color:entity.key?T.textSub:T.amber}}>
-                      {entity.key ? `one row per ${entity.key}` : "No primary key detected — this model cannot be certified until one is declared."}
-                    </div>
-                    <div style={{fontSize:11,color:T.textMuted,marginTop:2}}>{entity.evidence}</div>
-                    {aiGrains.filter(([eid])=>eid===entity.id).map(([eid,g])=>(
-                      <div key={eid} style={{display:"flex",alignItems:"center",gap:8,marginTop:7,paddingTop:7,borderTop:`1px solid ${T.border}`}}>
-                        <SmaiChip conf={g.conf} why={g.why}/>
-                        <span style={{fontSize:11.5,color:T.textSub,flex:1}}>Grain {g.keys.join(" + ")} · {g.why}</span>
-                        <Btn small ghost onClick={()=>aiMark("g:"+eid,"fields","rejected",`grain ${g.keys.join("+")}`)}>Dismiss</Btn>
-                        <Btn small variant="primary" onClick={()=>{ setD(p=>({...p, keyOverrides:{...(p.keyOverrides||{}), [eid]:g.keys}})); smaiDecide("fields","accepted",`grain ${g.keys.join("+")}`); }}>Use</Btn>
-                      </div>))}
-                  </div>
-                ))}
-              </div>}
             </>}
 
-            {sec==="assets" && derived.length>0 && smai.settings.enabled && !d.ai && (
-              <div style={{marginTop:14,display:"flex",alignItems:"center",gap:12,padding:"12px 14px",background:T.violetDim,border:`1px solid ${T.violet}35`,borderRadius:10}}>
-                <span style={{fontSize:12,fontWeight:600,color:T.text,flex:1}}>✦ Joins, field roles, hierarchies, metrics and descriptions for {derived.length} dataset{derived.length===1?"":"s"}</span>
-                <Btn small variant="primary" onClick={runAI}>Generate with AI</Btn>
-              </div>)}
-
             {sec==="joins" && <>
-              <div style={{fontSize:11.5,color:T.textMuted,marginBottom:14,lineHeight:1.6,maxWidth:740}}>
-                Every join, suggested or drawn, is checked against the column profiles. Nothing is added until you accept it.
-              </div>
-              {aiJoins.length>0 && <div style={{marginBottom:14}}>
-                <SmaiHead title="Suggested joins" count={aiJoins.length}
-                  onAcceptAll={()=>aiJoins.filter(j=>j.conf>=smai.settings.bulkAccept && j.fanOutSafe).forEach(acceptJoin)}/>
-                {aiJoins.map(j=>{ const f=entOf(j.from), t=entOf(j.to); return (
-                  <SmaiCard key={j.id} title={`${f&&f.name} → ${t&&t.name}`} sub={`${j.fromKey} = ${j.toKey} · ${j.cardinality.replace(/_/g," ")}${j.fanOutSafe?" · cannot fan out":""}`}
-                    conf={j.conf} why={j.why} evidence={j.evidence} issues={j.issues}
-                    onAccept={()=>acceptJoin(j)} onDismiss={()=>aiMark("j:"+j.id,"joins","rejected",`${j.fromKey} = ${j.toKey}`)}/>); })}
-              </div>}
-
               {derived.length<2
                 ? <div style={{padding:"26px 20px",textAlign:"center",color:T.textMuted,fontSize:12.5,background:T.bgElevated,border:`1px dashed ${T.border}`,borderRadius:10}}>
-                    Pick at least two assets before declaring a join.
+                    Select two or more datasets to add joins.
                   </div>
                 : <>
-                  <div style={{background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:10,padding:"14px 16px",marginBottom:14}}>
-                    <div style={{fontSize:11.5,fontWeight:700,color:T.textSub,marginBottom:10}}>ADD A JOIN</div>
-                    <div style={{display:"flex",gap:8,alignItems:"flex-end",flexWrap:"wrap"}}>
-                      <div style={{flex:1,minWidth:130}}>
-                        <div style={{fontSize:10.5,color:T.textMuted,marginBottom:4}}>Many side</div>
-                        <SLSelect value={nj.from} onChange={e=>setNj({...nj,from:e.target.value,fromCol:"",pairs:[{from:"",to:""}]})} placeholder="dataset"
-                          options={derived.map(x=>({v:x.entity.id,l:x.entity.name}))}/>
-                      </div>
-                      <div style={{paddingBottom:8,color:T.textMuted,fontSize:14}}>→</div>
-                      <div style={{flex:1,minWidth:130}}>
-                        <div style={{fontSize:10.5,color:T.textMuted,marginBottom:4}}>One side</div>
-                        <SLSelect value={nj.to} onChange={e=>setNj({...nj,to:e.target.value,toCol:"",pairs:[{from:"",to:""}]})} placeholder="dataset"
-                          options={derived.filter(x=>x.entity.id!==nj.from).map(x=>({v:x.entity.id,l:x.entity.name}))}/>
-                      </div>
-                    </div>
-
-                    {nj.from && nj.to && <div style={{marginTop:12}}>
-                      <div style={{fontSize:10.5,color:T.textMuted,marginBottom:6}}>
-                        Matching columns{njPairs.length>1?" — all of these must match for a row to join":""}
-                      </div>
-                      {njPairs.map((p,i)=>(
-                        <div key={i} style={{display:"flex",gap:8,alignItems:"center",marginBottom:6}}>
-                          <div style={{flex:1,minWidth:110}}>
-                            <SLSelect value={p.from} onChange={e=>setPair(i,"from",e.target.value)} placeholder="column"
-                              options={(SCHEMA[(entOf(nj.from)||{}).table]||[]).map(c=>c.name)}/>
-                          </div>
-                          <span style={{color:T.textMuted,fontSize:12}}>=</span>
-                          <div style={{flex:1,minWidth:110}}>
-                            <SLSelect value={p.to} onChange={e=>setPair(i,"to",e.target.value)} placeholder="column"
-                              options={(SCHEMA[(entOf(nj.to)||{}).table]||[]).map(c=>c.name)}/>
-                          </div>
-                          <button onClick={()=>setD2(x=>({...x, pairs: x.pairs.length>1 ? x.pairs.filter((_,j)=>j!==i) : x.pairs}))}
-                            disabled={njPairs.length===1}
-                            style={{width:26,height:26,borderRadius:6,background:"transparent",border:`1px solid ${T.border}`,
-                              color:T.textMuted,cursor:njPairs.length===1?"not-allowed":"pointer",opacity:njPairs.length===1?.4:1,flexShrink:0}}>×</button>
-                        </div>
-                      ))}
-                      <Btn small icon={Ic.plus(11)} onClick={()=>setD2(x=>({...x, pairs:[...x.pairs, {from:"",to:""}]}))}>
-                        Match another column
-                      </Btn>
-                    </div>}
-
-                    {jCheck && full.length>0 && <div style={{marginTop:12,padding:"10px 12px",borderRadius:8,
-                      background:jCheck.ok?"rgba(22,163,74,.07)":T.amberDim, border:`1px solid ${jCheck.ok?T.green+"35":T.amber+"35"}`}}>
-                      {jCheck.ok
-                        ? <div style={{fontSize:11.5,color:T.green,fontWeight:600}}>✓ Checked — the right-hand side is the key, so this join cannot fan out.</div>
-                        : jCheck.issues.map((s,i)=><div key={i} style={{fontSize:11.5,color:T.textSub,lineHeight:1.55,marginBottom:2}}>· {s}</div>)}
-                    </div>}
-
-                    <div style={{marginTop:12}}><Btn small variant="primary" icon={Ic.plus(11)} onClick={addJoin}>Add join</Btn></div>
+                  <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+                    <span style={{fontSize:12,color:T.textMuted,flex:1}}>{completeJoins.length} join{completeJoins.length===1?"":"s"} · {derived.length} datasets</span>
+                    <Btn small variant="primary" icon={Ic.plus(11)} onClick={addJoin}>Add join</Btn>
                   </div>
 
-                  {d.joins.length===0
-                    ? <div style={{fontSize:12,color:T.textMuted}}>No joins yet. A model can have none — every metric then sits on a single table.</div>
-                    : <div style={{background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:10,overflow:"hidden"}}>
-                        {d.joins.map((j,i)=>{
-                          const f=entOf(j.from), t=entOf(j.to);
-                          return (
-                            <div key={j.id} style={{display:"flex",alignItems:"center",gap:10,padding:"11px 14px",borderBottom:i<d.joins.length-1?`1px solid ${T.border}`:"none"}}>
-                              <div style={{flex:1,minWidth:0}}>
-                                <div style={{fontSize:12,fontWeight:600,color:T.text}}>
-                                  {f&&f.name} → {t&&t.name} <span style={{color:T.textMuted,fontWeight:400,fontFamily:"ui-monospace,monospace"}}>{slJoinText(j)}</span>
-                                </div>
-                                <div style={{fontSize:11,color:j.fanOutSafe?T.textMuted:T.amber,marginTop:2}}>
-                                  {j.fanOutSafe?"many to one · cannot fan out":"many to one · flagged: may fan out"}
-                                </div>
-                              </div>
-                              <button onClick={()=>setD(p=>({...p,joins:p.joins.filter(x=>x.id!==j.id)}))}
-                                style={{background:"transparent",border:"none",color:T.textMuted,cursor:"pointer",display:"flex",padding:4}}>{Ic.x(13)}</button>
-                            </div>
-                          );
-                        })}
-                      </div>}
+                  {d.joins.length===0 && <div style={{padding:"18px",textAlign:"center",color:T.textMuted,fontSize:12,background:T.bgElevated,border:`1px dashed ${T.border}`,borderRadius:10,marginBottom:12}}>No joins</div>}
+
+                  {d.joins.map((j,ji)=>{
+                    const pairs = jPairs(j), ck = jCheckOf(j);
+                    const fe = entOf(j.from), te = entOf(j.to);
+                    return (
+                      <div key={j.id} style={{background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:10,padding:"12px 14px",marginBottom:10}}>
+                        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8}}>
+                          <span style={{fontSize:11,fontWeight:700,color:T.textSub,flex:1}}>JOIN {ji+1}</span>
+                          <button onClick={()=>setD(p=>({...p, joins:p.joins.filter(x=>x.id!==j.id)}))} title="Remove join"
+                            style={{background:"transparent",border:"none",color:T.textMuted,cursor:"pointer",display:"flex",padding:2}}>{Ic.x(13)}</button>
+                        </div>
+                        <div style={{display:"grid",gridTemplateColumns:"1fr 130px 1fr",gap:8,alignItems:"end"}}>
+                          <div><div style={{fontSize:10.5,color:T.textMuted,marginBottom:4}}>Table</div>
+                            <SLSelect value={j.from||""} onChange={e=>setJoin(j.id, {from:e.target.value, fromKeys:[""], toKeys:[""]})} placeholder="Select a table"
+                              options={derived.filter(x=>x.entity.id!==j.to).map(x=>({v:x.entity.id,l:x.entity.name}))}/></div>
+                          <div><div style={{fontSize:10.5,color:T.textMuted,marginBottom:4}}>Join type</div>
+                            <SLSelect value={slJoinType(j)} onChange={e=>setJoin(j.id, {joinType:e.target.value})} options={SL_JOIN_TYPE_SHORT}/></div>
+                          <div><div style={{fontSize:10.5,color:T.textMuted,marginBottom:4}}>Joins to</div>
+                            <SLSelect value={j.to||""} onChange={e=>pickTo(j, e.target.value)} placeholder="Select a table"
+                              options={derived.filter(x=>x.entity.id!==j.from).map(x=>({v:x.entity.id,l:x.entity.name}))}/></div>
+                        </div>
+                        {fe && te && <div style={{marginTop:10}}>
+                          <div style={{fontSize:10.5,color:T.textMuted,marginBottom:4}}>On</div>
+                          {pairs.map((p,i)=>(
+                            <div key={i} style={{display:"flex",gap:8,alignItems:"center",marginBottom:6}}>
+                              <div style={{flex:1}}><SLSelect value={p.from} onChange={e=>setJoinPairs(j.id, pairs.map((x,k)=>k===i?{...x,from:e.target.value}:x))} placeholder={`${fe.name} column`}
+                                options={(SCHEMA[fe.table]||[]).map(c=>c.name)}/></div>
+                              <span style={{color:T.textMuted,fontSize:12}}>=</span>
+                              <div style={{flex:1}}><SLSelect value={p.to} onChange={e=>setJoinPairs(j.id, pairs.map((x,k)=>k===i?{...x,to:e.target.value}:x))} placeholder={`${te.name} column`}
+                                options={(SCHEMA[te.table]||[]).map(c=>c.name)}/></div>
+                              <button onClick={()=>setJoinPairs(j.id, pairs.filter((_,k)=>k!==i))} disabled={pairs.length===1}
+                                style={{width:26,height:26,borderRadius:6,background:"transparent",border:`1px solid ${T.border}`,color:T.textMuted,cursor:pairs.length===1?"not-allowed":"pointer",opacity:pairs.length===1?.4:1,flexShrink:0}}>×</button>
+                            </div>))}
+                          <Btn small ghost icon={Ic.plus(10)} onClick={()=>setJoinPairs(j.id, [...pairs, {from:"",to:""}])}>Add column pair</Btn>
+                        </div>}
+                        {ck && <div style={{marginTop:8,fontSize:11.5,color:ck.ok?T.green:T.amber,lineHeight:1.55}}>
+                          {ck.ok ? "✓ Many to one · cannot fan out" : ck.issues.map((s,i)=><div key={i}>· {s}</div>)}</div>}
+                      </div>);
+                  })}
+
+                  {unjoined.length>0 && completeJoins.length>0 && <div style={{fontSize:11.5,color:T.amber,marginTop:4}}>
+                    Not joined: {unjoined.map(x=>x.entity.name).join(", ")}</div>}
                 </>}
             </>}
 
             {sec==="fields" && <>
               <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:14}}>
-                <div style={{fontSize:12,color:T.textMuted,flex:1}}>
-                  What each column is used as. Blank means it is not in the model.
-                </div>
+                <div style={{fontSize:12,color:T.textMuted,flex:1}}>Blank = not in the model</div>
                 <Btn small icon={Ic.plus(11)} disabled={derived.length===0}
                   onClick={()=>setFieldEdit("new")}>Add a calculated field</Btn>
               </div>
               {derived.length===0
-                ? <div style={{fontSize:12,color:T.textMuted}}>Pick at least one dataset first.</div>
+                ? <div style={{fontSize:12,color:T.textMuted}}>Select a dataset first.</div>
                 : derived.map(({entity})=>{
                     const cols = SCHEMA[entity.table] || [];
                     const keys = slKeys(entity);
@@ -49096,11 +48997,11 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
                           <span style={{fontSize:12.5,fontWeight:700,color:T.text}}>{entity.name}</span>
                           <span style={{fontSize:11,color:T.textMuted,fontFamily:"ui-monospace,monospace"}}>{entity.table}</span>
                           <span style={{flex:1}}/>
-                          <button onClick={()=>d.ai ? acceptFields(entity.id, entity.name) : setD(p=>({...p, fields:{...p.fields,
-                            ...Object.fromEntries(cols.filter(c=>!keys.includes(c.name))
+                          <button onClick={()=>setD(p=>({...p, fields:{...p.fields,
+                            ...Object.fromEntries(cols.filter(c=>!keys.includes(c.name) && !p.fields[`${entity.id}.${c.name}`])
                               .map(c=>[`${entity.id}.${c.name}`, slIsFactish(entity,c.name)?"measure":"dimension"]))}}))}
                             style={{fontSize:11,color:T.accent,background:"none",border:"none",cursor:"pointer",fontFamily:"inherit",padding:0}}>
-                            Accept all proposals
+                            Apply suggested roles
                           </button>
                           <button onClick={()=>setD(p=>({...p, fields:Object.fromEntries(
                             Object.entries(p.fields).filter(([k])=>!k.startsWith(entity.id+".")))}))}
@@ -49113,30 +49014,25 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
                             const fid = `${entity.id}.${c.name}`;
                             const isKey = keys.includes(c.name);
                             const role = d.fields[fid] || "";
-                            const aiF = d.ai ? d.ai.fields.find(f=>f.entity===entity.id && f.column===c.name) : null;
-                            const proposed = aiF && aiF.role!=="key" ? aiF.role : slIsFactish(entity, c.name) ? "measure" : "dimension";
+                            const proposed = slIsFactish(entity, c.name) ? "measure" : "dimension";
                             const p = COL_PROFILES[c.name] || {};
                             return (
                               <div key={c.name} style={{display:"flex",alignItems:"center",gap:12,padding:"8px 13px",borderBottom:i<cols.length-1?`1px solid ${T.border}`:"none"}}>
                                 <span style={{fontSize:11.5,fontWeight:600,color:T.text,fontFamily:"ui-monospace,monospace",width:160,flexShrink:0,overflow:"hidden",textOverflow:"ellipsis"}}>{c.name}</span>
                                 <span style={{fontSize:10.5,color:T.textMuted,width:120,flexShrink:0}}>{c.type}</span>
                                 <span style={{fontSize:10.5,color:T.textMuted,flex:1,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
-                                  {isKey ? "part of the primary key"
+                                  {isKey ? "Primary key"
                                          : p.topValues ? p.topValues.slice(0,3).join(", ")
                                          : p.distinctCount ? `${p.distinctCount} distinct` : c.desc||""}
                                 </span>
-                                {/* Named once it is in the model, so what the wizard makes and what
-                                    the field editor makes are the same object. */}
                                 {role && (d.fieldMeta||{})[fid] && <span style={{fontSize:10.5,color:T.text,fontWeight:600,flexShrink:0}}>{(d.fieldMeta||{})[fid].name}</span>}
                                 {c.pii && <span style={{fontSize:9.5,fontWeight:600,padding:"1px 6px",borderRadius:4,background:T.roseDim,color:T.rose,flexShrink:0}}>PII</span>}
-                                {!c.pii && aiF && aiF.sensitive && <span title={`${aiF.sensitive.kind} · ${aiF.sensitive.why}`} style={{fontSize:9.5,fontWeight:600,padding:"1px 6px",borderRadius:4,background:T.roseDim,color:T.rose,border:`1px dashed ${T.rose}66`,flexShrink:0}}>✦ PII</span>}
-                                {aiF && aiF.role!=="key" && <SmaiChip conf={aiF.conf} why={`${aiF.role?({dimension:"Dimension",measure:"Measure"})[aiF.role]:"Leave out"} · ${aiF.why}`}/>}
                                 {isKey
-                                  ? <span style={{fontSize:10.5,color:T.violet,width:188,textAlign:"right",flexShrink:0}}>Key — always in the model</span>
+                                  ? <span style={{fontSize:10.5,color:T.violet,width:188,textAlign:"right",flexShrink:0}}>Key</span>
                                   : <div style={{display:"flex",gap:2,padding:2,background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:7,flexShrink:0}}>
                                       {[["","—"],["dimension","Dimension"],["measure","Measure"]].map(([v,l])=>(
                                         <button key={v||"none"} onClick={()=>setD(p2=>({...p2, fields:{...p2.fields, [fid]:v}}))}
-                                          title={!v?"Not part of the model":v===proposed?"What the profile suggests":""}
+                                          title={!v?"Not in the model":v===proposed?"Suggested from the column profile":""}
                                           style={{padding:"3px 10px",borderRadius:5,border:"none",cursor:"pointer",fontSize:10.5,
                                             fontWeight:role===v?700:500,
                                             background:role===v?T.bgSurface:"transparent",
@@ -49152,7 +49048,7 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
                                       type: slSuggestDimType(c.name), additive:true, defaultAgg:"sum",
                                       ...((d.fieldMeta||{})[fid] || {}),
                                     } : null)}
-                                  disabled={!role} title={role?"Name it, describe it, set how it aggregates":"Give it a role first"}
+                                  disabled={!role} title={role?"Edit field":"Give it a role first"}
                                   style={{width:24,height:24,borderRadius:6,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",
                                     background:"transparent",border:`1px solid ${T.border}`,color:T.textMuted,
                                     cursor:role?"pointer":"not-allowed",opacity:role?1:.3}}>{Ic.edit(11)}</button>
@@ -49163,51 +49059,33 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
                       </div>
                     );
                   })}
+              {(d.hierarchies||[]).length>0 && <div style={{marginTop:6}}>
+                <div style={{fontSize:11.5,fontWeight:700,color:T.textSub,marginBottom:8}}>HIERARCHIES</div>
+                {(d.hierarchies||[]).map(h=>(
+                  <div key={h.name} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 12px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8,marginBottom:6,fontSize:11.5}}>
+                    <b style={{color:T.text}}>{h.name}</b><span style={{color:T.textMuted,fontFamily:"ui-monospace,monospace",flex:1}}>{h.levels.map(l=>l.column).join(" › ")}</span>
+                    <button onClick={()=>setD(p=>({...p, hierarchies:p.hierarchies.filter(x=>x.name!==h.name)}))} style={{background:"transparent",border:"none",color:T.textMuted,cursor:"pointer",display:"flex"}}>{Ic.x(12)}</button>
+                  </div>))}
+              </div>}
             </>}
 
-            {sec==="fields" && (aiHier.length>0 || (d.hierarchies||[]).length>0) && <div style={{marginTop:6}}>
-              {aiHier.length>0 && <SmaiHead title="Suggested hierarchies" count={aiHier.length}/>}
-              {aiHier.map(h=>(
-                <SmaiCard key={h.id} title={h.name} sub={h.levels.map(l=>`${(entOf(l.entity)||{}).name}.${l.column}`).join(" › ")} conf={h.conf} why={h.why}
-                  onAccept={()=>{ setD(p=>({...p, hierarchies:[...(p.hierarchies||[]), {name:h.name, levels:h.levels, prov:{by:"ai", conf:h.conf}}]})); aiMark("h:"+h.id,"hierarchies","accepted",h.name); }}
-                  onDismiss={()=>aiMark("h:"+h.id,"hierarchies","rejected",h.name)}/>))}
-              {(d.hierarchies||[]).map(h=>(
-                <div key={h.name} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 12px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8,marginBottom:6,fontSize:11.5}}>
-                  <b style={{color:T.text}}>{h.name}</b><span style={{color:T.textMuted,fontFamily:"ui-monospace,monospace",flex:1}}>{h.levels.map(l=>l.column).join(" › ")}</span>
-                  <button onClick={()=>setD(p=>({...p, hierarchies:p.hierarchies.filter(x=>x.name!==h.name)}))} style={{background:"transparent",border:"none",color:T.textMuted,cursor:"pointer",display:"flex"}}>{Ic.x(12)}</button>
-                </div>))}
-            </div>}
-
             {sec==="metrics" && <>
-              {aiMetrics.length>0 && <div style={{marginBottom:14}}>
-                <SmaiHead title="Suggested metrics" count={aiMetrics.length}
-                  onAcceptAll={()=>aiMetrics.filter(m=>m.conf>=smai.settings.bulkAccept && !m.duplicate).forEach(acceptMetric)}/>
-                {aiMetrics.map(m=>(
-                  <SmaiCard key={m.id} title={m.name} sub={slMetricLine(m)} conf={m.conf} why={m.why} evidence={m.evidence}
-                    warn={m.duplicate ? `${m.duplicate.kind==="exact"?"Same definition as":"Similar to"} ${m.duplicate.name}${m.duplicate.model?` · ${(_slState.models.find(x=>x.id===m.duplicate.model)||{}).name||m.duplicate.model}`:""}` : null}
-                    acceptLabel={m.duplicate&&m.duplicate.kind==="exact"?"Add anyway":"Add"}
-                    onAccept={()=>acceptMetric(m)} onDismiss={()=>aiMark("m:"+m.id,"metrics","rejected",m.name)}>
-                    <SmaiOriginChips origin={m.origin}/></SmaiCard>))}
-              </div>}
               <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:14}}>
-                <div style={{fontSize:12,color:T.textMuted,flex:1}}>The numbers this model is for.</div>
+                <div style={{fontSize:12,color:T.textMuted,flex:1}}>{d.metrics.length} metric{d.metrics.length===1?"":"s"}</div>
                 <Btn small variant="primary" icon={Ic.plus(11)}
-                  disabled={measureChoices.length===0} onClick={()=>setMetricOpen(true)}>Add metric</Btn>
+                  disabled={derived.length===0} title={derived.length?"":"Select a dataset first"} onClick={()=>setMetricOpen(true)}>Add metric</Btn>
               </div>
-
-              {measureChoices.length===0
-                ? <div style={{padding:"16px",background:T.amberDim,border:`1px solid ${T.amber}35`,borderRadius:9,fontSize:12,color:T.textSub,lineHeight:1.6}}>
-                    Mark a numeric column as a measure in <b style={{color:T.text}}>Fields</b> first — a metric needs something to add up.
-                  </div>
+              {derived.length===0
+                ? <div style={{fontSize:12,color:T.textMuted}}>Select a dataset first.</div>
                 : d.metrics.length===0
-                  ? <div style={{fontSize:12,color:T.textMuted}}>None yet. A model can be created without any.</div>
+                  ? <div style={{padding:"18px",textAlign:"center",color:T.textMuted,fontSize:12,background:T.bgElevated,border:`1px dashed ${T.border}`,borderRadius:10}}>No metrics</div>
                   : <div style={{background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:10,overflow:"hidden"}}>
                       {d.metrics.map((x,i)=>(
                         <div key={x.id} style={{display:"flex",alignItems:"center",gap:12,padding:"11px 14px",borderBottom:i<d.metrics.length-1?`1px solid ${T.border}`:"none"}}>
                           <div style={{flex:1,minWidth:0}}>
                             <div style={{fontSize:12.5,fontWeight:700,color:T.text}}>{x.name}</div>
                             <div style={{fontSize:11,color:T.textMuted,fontFamily:"ui-monospace,monospace",marginTop:2}}>
-                              {slMetricLine(x)}
+                              {(entOf(x.entity)||{}).name ? `${entOf(x.entity).name} · ` : ""}{slMetricLine(x)}
                             </div>
                           </div>
                           <span style={{fontSize:10,fontWeight:600,padding:"1px 7px",borderRadius:4,background:T.bgElevated,color:T.textMuted,border:`1px solid ${T.border}`}}>{(SL_TYPES[x.type]||{}).l||x.type}</span>
@@ -49219,23 +49097,19 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
             </>}
 
             {sec==="review" && <>
-              <div style={{fontSize:11.5,fontWeight:700,color:T.textSub,marginBottom:9}}>{isEdit?"WHAT WILL CHANGE":"WHAT WILL BE CREATED"}</div>
               <div style={{background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:10,overflow:"hidden",marginBottom:16}}>
                 {[["Model", d.name||"—"],
+                  ["Domain", d.domain],
                   ["Owner", `${d.owner||"—"} · steward ${d.steward||d.owner||"—"}`],
-                  ["Assets", d.assetIds.length ? derived.map(x=>x.asset.name).join(", ") : "none"],
-                  ["Datasets", derived.length ? `${derived.filter(x=>x.created).length} new · ${derived.filter(x=>!x.created).length} reused` : "none"],
-                  ["Joins", d.joins.length ? `${d.joins.length} declared` : "none — every metric sits on one table"],
+                  ["Datasets", d.assetIds.length ? derived.map(x=>x.asset.name).join(", ") : "none"],
+                  ["Joins", completeJoins.length ? completeJoins.map(j=>`${(entOf(j.from)||{}).name} → ${(entOf(j.to)||{}).name}`).join(" · ") : "none"],
                   ["Fields", (()=>{
                     const n = Object.values(d.fields||{}).filter(Boolean).length;
                     const m = Object.values(d.fields||{}).filter(r=>r==="measure").length;
-                    return n ? `${n} declared · ${m} measure${m===1?"":"s"}` : "none yet";
+                    return n ? `${n-m} dimension${n-m===1?"":"s"} · ${m} measure${m===1?"":"s"}` : "none";
                   })()],
-                  ["Metrics", d.metrics.length ? `${d.metrics.length} drafted` : "none yet"],
+                  ["Metrics", d.metrics.length ? d.metrics.map(m=>m.name).join(", ") : "none"],
                   ...((d.hierarchies||[]).length ? [["Hierarchies", d.hierarchies.map(h=>h.name).join(", ")]] : []),
-                  ...(d.ai ? [["AI suggestions", (()=>{ const v = Object.values(aiDecided);
-                    return `${v.filter(x=>x==="accepted").length} accepted · ${v.filter(x=>x==="rejected").length} dismissed · ${aiPending} open`; })()]] : []),
-                  ["Publishes to", (d.targets||[]).length ? d.targets.map(t=>(SL_PLATFORMS[t]||{}).label||t).join(", ") : "nothing yet"],
                 ].map(([k,v],i,a)=>(
                   <div key={k} style={{display:"grid",gridTemplateColumns:"130px 1fr",gap:12,padding:"10px 14px",borderBottom:i<a.length-1?`1px solid ${T.border}`:"none"}}>
                     <span style={{fontSize:11.5,color:T.textMuted}}>{k}</span>
@@ -49243,72 +49117,23 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
                   </div>
                 ))}
               </div>
-              {smai.settings.enabled && smaiOn("validation") && (()=>{
-                const vi = SMAI.validateModel({entities:draftEnts, joins:d.joins, dims:draftDims, facts:draftFacts, metrics:d.metrics}, smaiCtx(draftEnts));
-                return vi.length>0 && <div style={{marginBottom:14}}>
-                  <SmaiHead title="Checks" count={vi.length}/>
-                  {vi.map(i=><SmaiIssue key={i.id} i={i} onFix={applyDraftFix}/>)}
-                </div>; })()}
+              {draftJoinsIncomplete>0 && <div style={{fontSize:11.5,color:T.amber,marginBottom:8}}>{draftJoinsIncomplete} incomplete join{draftJoinsIncomplete===1?"":"s"} will not be saved.</div>}
+              {unjoined.length>0 && <div style={{fontSize:11.5,color:T.amber,marginBottom:8}}>Not joined: {unjoined.map(x=>x.entity.name).join(", ")}</div>}
               {noKey.length>0 && <div style={{padding:"11px 13px",background:T.amberDim,border:`1px solid ${T.amber}35`,borderRadius:9,marginBottom:12}}>
-                <div style={{fontSize:11.5,fontWeight:700,color:T.amber,marginBottom:4}}>{noKey.length} asset{noKey.length===1?"":"s"} without a detectable grain</div>
-                <div style={{fontSize:11.5,color:T.textSub,lineHeight:1.55}}>{noKey.map(x=>x.entity.table).join(", ")} — remove them, or declare a key before this model can be certified.</div>
+                <div style={{fontSize:11.5,fontWeight:700,color:T.amber,marginBottom:4}}>No primary key</div>
+                <div style={{fontSize:11.5,color:T.textSub,lineHeight:1.55}}>{noKey.map(x=>x.entity.table).join(", ")}</div>
               </div>}
-              <div style={{fontSize:11.5,color:T.textMuted,lineHeight:1.6}}>
-                {isEdit
-                  ? "Datasets and joins are shared — a dataset added here is available to every model that picks the same table, and a join removed here is removed for all of them. Metrics already defined on this model are untouched."
-                  : "The model is created as a draft. Add metrics against the grain of the datasets above, then publish when there is something worth publishing."}
-              </div>
             </>}
           </div>
         </div>
 
         <div style={{flexShrink:0,padding:"13px 22px",borderTop:`1px solid ${T.border}`,display:"flex",alignItems:"center",justifyContent:"space-between",background:T.bg}}>
-          <span style={{fontSize:11.5,color:ready?T.green:T.textMuted}}>
-            {ready ? (isEdit?"Ready to save.":"Ready to create.") : !d.name.trim() ? "Give the model a name." : !d.owner ? "Pick an owner."
-              : d.assetIds.length===0 ? "Pick at least one asset." : "Every asset needs a detectable grain."}
-          </span>
+          <span style={{fontSize:11.5,color:ready?T.green:T.textMuted}}>{ready ? (isEdit?"Ready to save":"Ready to create") : notReady}</span>
           <div style={{display:"flex",gap:9}}>
             <Btn ghost onClick={onClose}>Cancel</Btn>
-            <Btn variant="primary" disabled={!ready} onClick={()=>onSave({
-              isEdit,
-              model: isEdit
-                ? {...model, name:d.name.trim(), desc:d.desc, domain:d.domain, owner:d.owner,
-                   steward:d.steward||d.owner, entityIds:derived.map(x=>x.entity.id), targets:d.targets||[], hierarchies:d.hierarchies||[]}
-                : {id:"mdl_"+Date.now(), name:d.name.trim(), desc:d.desc, domain:d.domain, owner:d.owner,
-                   steward:d.steward||d.owner, status:"Draft", entityIds:derived.map(x=>x.entity.id),
-                   targets:d.targets||[], lastPublished:null, created:new Date().toISOString().slice(0,10),
-                   owners:[d.owner], stewards:[d.steward||d.owner], tags:[], terms:[], hierarchies:d.hierarchies||[],
-                   sync:{enabled:false, targets:[], frequency:"daily", onDrift:"notify"}},
-              newEntities: derived.filter(x=>x.created).map(x=>x.entity),
-              joins: d.joins,
-              entityIds: derived.map(x=>x.entity.id),
-              // The roles chosen on the Fields step, turned into the dimensions and
-              // measures the rest of the product already understands.
-              newDims: Object.entries(d.fields||{}).filter(([,r])=>r==="dimension").map(([fid])=>{
-                const ent = fid.slice(0, fid.indexOf(".")), col = fid.slice(fid.indexOf(".")+1);
-                return {id:`d_${ent}_${col}`, entity:ent, column:col, expr:"",
-                        name:slPretty(col), type:slSuggestDimType(col), termId:null,
-                        desc:((SCHEMA[(derived.find(x=>x.entity.id===ent)||{entity:{}}).entity.table]||[]).find(c=>c.name===col)||{}).desc||"",
-                        // Anything refined in the field editor wins over the proposal.
-                        ...((d.fieldMeta||{})[fid] || {})};
-              }),
-              newFacts: Object.entries(d.fields||{}).filter(([,r])=>r==="measure").map(([fid])=>{
-                const ent = fid.slice(0, fid.indexOf(".")), col = fid.slice(fid.indexOf(".")+1);
-                return {id:`f_${ent}_${col}`, entity:ent, column:col, expr:"", additive:true, defaultAgg:"sum",
-                        name:slPretty(col),
-                        desc:((SCHEMA[(derived.find(x=>x.entity.id===ent)||{entity:{}}).entity.table]||[]).find(c=>c.name===col)||{}).desc||"",
-                        ...((d.fieldMeta||{})[fid] || {})};
-              }),
-              newMetrics: d.metrics.map(x=>({
-                ...x,
-                id:x.id, name:x.name, type:x.type||"simple", status:x.status||"Draft", termId:x.termId||null,
-                domain:x.domain||d.domain, owner:x.owner||d.owner, steward:x.steward||d.steward||d.owner, unit:x.unit||"count",
-                timeGrain:x.timeGrain||"day",
-                filters:x.filters||[], dims:x.dims||[], bindings:x.bindings||[], basedOn:x.basedOn||[],
-                formula:x.formula||"", expr:x.expr||"", examples:x.examples||[],
-                definition:x.definition || `${x.name} is the ${x.agg} of ${x.col}.`,
-              })),
-            })}>{isEdit?"Save changes":"Create model"}</Btn>
+            {secIdx>0 && <Btn onClick={()=>goTo(secIdx-1)}>Back</Btn>}
+            {!last && <Btn variant={isEdit?undefined:"primary"} onClick={()=>goTo(secIdx+1)}>Next</Btn>}
+            {(last || isEdit) && <Btn variant="primary" disabled={!ready} onClick={save}>{isEdit?"Save changes":"Create model"}</Btn>}
           </div>
         </div>
       </div>
@@ -49323,7 +49148,7 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
           const fid = `${fld.entity}.${fld.column}`;
           setD(p=>({...p,
             fields:    {...p.fields, [fid]: k==="dimension" ? "dimension" : "measure"},
-            fieldMeta: {...(p.fieldMeta||{}), [fid]: {
+            fieldMeta: {...(p.fieldMeta||{}), [fid]: {...((p.fieldMeta||{})[fid]||{}),
               name: fld.name, desc: fld.desc, expr: fld.expr,
               ...(k==="dimension" ? {type: fld.type, termId: fld.termId}
                                   : {additive: fld.additive, defaultAgg: fld.defaultAgg, nonAdditiveOver: fld.nonAdditiveOver}),
@@ -49334,7 +49159,15 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
       <SLBuilderDrawer open={metricOpen} metrics={d.metrics} dims={draftDims} facts={draftFacts}
         entities={draftEnts} saveLabel="Add to model" onToast={onToast}
         onClose={()=>setMetricOpen(false)}
-        onSave={(m)=>{ setD(p=>({...p, metrics:[...p.metrics, {...m, id:"m_"+Date.now()}]})); setMetricOpen(false); }}/>
+        onSave={(m)=>{
+          // A summed or averaged column becomes a measure of the model automatically,
+          // so a metric never needs a trip back to Fields first.
+          const fid = m.entity && m.col ? `${m.entity}.${m.col}` : null;
+          const asMeasure = fid && m.type==="simple" && !/count/.test(m.agg||"") && !slKeys(entOf(m.entity)).includes(m.col);
+          setD(p=>({...p,
+            fields: asMeasure && !p.fields[fid] ? {...p.fields, [fid]:"measure"} : p.fields,
+            metrics:[...p.metrics, {...m, id:"m_"+Date.now()}]}));
+          setMetricOpen(false); }}/>
     </div>
   );
 };
@@ -53151,9 +52984,13 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
                    ...joins.filter(j=>!prev.rels.some(r=>r.id===j.id))],
         // Fields and metrics declared in the drawer. Anything already declared on the
         // same column wins — the drawer proposes, it does not overwrite what exists.
-        dims:    [...prev.dims,  ...(newDims ||[]).filter(d=>!prev.dims .some(x=>x.entity===d.entity&&x.column===d.column))],
-        facts:   [...prev.facts, ...(newFacts||[]).filter(f=>!prev.facts.some(x=>x.entity===f.entity&&x.column===f.column))],
-        metrics: [...prev.metrics, ...(newMetrics||[]).map(m=>({...m, model:model.id}))],
+        // On edit, the drawer was loaded with the existing fields, so its version wins.
+        dims:    [...prev.dims.map(x=>{ const n = isEdit && (newDims||[]).find(d=>d.entity===x.entity&&d.column===x.column); return n ? {...x, ...n, id:x.id} : x; }),
+                  ...(newDims ||[]).filter(d=>!prev.dims .some(x=>x.entity===d.entity&&x.column===d.column))],
+        facts:   [...prev.facts.map(x=>{ const n = isEdit && (newFacts||[]).find(f=>f.entity===x.entity&&f.column===x.column); return n ? {...x, ...n, id:x.id} : x; }),
+                  ...(newFacts||[]).filter(f=>!prev.facts.some(x=>x.entity===f.entity&&x.column===f.column))],
+        // On edit, the drawer holds the model's full metric list: replace, never append.
+        metrics: [...prev.metrics.filter(m=>!(isEdit && m.model===model.id)), ...(newMetrics||[]).map(m=>({...m, model:model.id}))],
       };
     });
     setMdlDrawer(null); setSelMdl(model.id); setTab("overview");
@@ -53234,7 +53071,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
                   {mdlMenuOpen&&(
                     <div style={{position:"absolute",top:"calc(100% + 6px)",right:0,zIndex:500,width:300,background:T.bgSurface,border:`1px solid ${T.borderLight}`,borderRadius:12,boxShadow:"0 24px 56px rgba(15,23,42,.26), 0 4px 12px rgba(15,23,42,.12)",overflow:"hidden"}}>
                       {[
-                        {icon:"🖊️",label:"Edit Details",sub:"Name, owner, datasets, targets",action:()=>{setMdlMenuOpen(false);startEdit();}},
+                        {icon:"🖊️",label:"Edit Details",sub:"Name, owner, datasets, joins, fields, metrics",action:()=>{setMdlMenuOpen(false);startEdit();}},
                         {icon:"🎨",label:"Style",sub:"Change icon and colour",action:()=>{setMdlStyleOpen(true);setMdlMenuOpen(false);}},
                       ].map(item=>(
                         <button key={item.label} onClick={item.disabled?undefined:item.action} disabled={!!item.disabled}
