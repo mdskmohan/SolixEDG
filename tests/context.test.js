@@ -60,7 +60,8 @@ test("relationship rules: valid types, no self, no duplicate, no cycle", () => {
   assert.equal(E.checkRelationship(rels, ts, { from: "cCust", to: "cParty", type: "is_a" }).errors[0].code, "duplicate");
   assert.ok(E.checkRelationship(rels, ts, { from: "cParty", to: "cCust", type: "is_a" }).errors.some(e => e.code === "cycle"));
   assert.equal(E.checkRelationship(rels, ts, { from: "cCust", to: "cCust", type: "related_to" }).errors[0].code, "self");
-  assert.ok(E.checkRelationship(rels, ts, { from: "dRegion", to: "cCust", type: "is_a" }).errors.some(e => e.code === "source_type"));
+  // Terms carry no type, so any term may take any relationship.
+  assert.ok(!E.checkRelationship(rels, ts, { from: "dRegion", to: "cCust", type: "is_a" }).errors.some(e => e.code === "source_type"));
   assert.ok(E.checkRelationship(rels, ts, { from: "tRev", to: "tOld", type: "related_to" }).errors.some(e => e.code === "inactive_term"));
   // symmetric duplicate in the other direction
   r = E.proposeRelationship(rels, ts, { from: "tRev", to: "cCust", type: "related_to" }, "dev", T0); rels = r.rels;
@@ -86,7 +87,8 @@ test("link a model element to a term: proposed → approved writes through; cont
   let p = E.proposeLink(w.sl, w.terms, [], { kind: "metric", elementId: "mRev", termId: "tRev" }, "dev", T0);
   assert.ok(p.ok);
   assert.equal(E.checkLink(w.sl, w.terms, p.records, { kind: "metric", elementId: "mRev", termId: "tRev" }).errors[0].code, "pending");
-  assert.ok(E.checkLink(w.sl, w.terms, [], { kind: "dataset", elementId: "eT", termId: "tRev" }).errors.some(e => e.code === "term_type"));
+  // Any term can be linked to any model element.
+  assert.ok(!E.checkLink(w.sl, w.terms, [], { kind: "dataset", elementId: "eT", termId: "tRev" }).errors.some(e => e.code === "term_type"));
   let rv = E.reviewLink(w.sl, p.records, p.rec.id, "approve", "maya", "", T0);
   assert.equal(rv.sl.metrics.find(m => m.id === "mRev").termId, "tRev");
   const links = E.effectiveLinks(rv.sl, rv.records);

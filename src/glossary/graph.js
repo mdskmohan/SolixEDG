@@ -18,7 +18,7 @@ export const GL_REL = {
   related:        { l: "Related to",           inv: "Related to",           skos: "skos:related", symmetric: true },
   sameAs:         { l: "Same meaning as",      inv: "Same meaning as",      skos: "skos:exactMatch", symmetric: true },
   closeMatch:     { l: "Close in meaning to",  inv: "Close in meaning to",  skos: "skos:closeMatch", symmetric: true },
-  calculatedFrom: { l: "Calculated from",      inv: "Used to calculate",    skos: "edg:calculatedFrom", fromTypes: ["Metric"] },
+  calculatedFrom: { l: "Calculated from",      inv: "Used to calculate",    skos: "edg:calculatedFrom" },
   replacedBy:     { l: "Replaced by",          inv: "Replaces",             skos: "dcterms:isReplacedBy" },
 };
 export const HIERARCHY_TYPES = ["broader"];

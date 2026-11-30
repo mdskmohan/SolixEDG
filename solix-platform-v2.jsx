@@ -3297,7 +3297,9 @@ const _gtSubs = new Set();
 // The business things the first ontology was seeded from. They are ordinary terms
 // now (structure lives in the ontology); their ids are kept for the seeds.
 const GT_CONCEPT_IDS = new Set(GLOSSARY_TERMS.filter(t => t.termType === "Concept").map(t => t.id));
-let _gtState = GLOSSARY_TERMS.map(t => ({...t, termType: t.termType === "Concept" ? "Term" : t.termType}));
+// A term has no type of its own: whether it is used as a metric, a dimension or a
+// class is shown by what it is linked to (Linked assets), not chosen up front.
+let _gtState = GLOSSARY_TERMS.map(t => ({...t, termType: "Term"}));
 const gtSet = (updater) => {
   _gtState = typeof updater === "function" ? updater(_gtState) : updater;
   _gtSubs.forEach(fn => fn());
@@ -3459,7 +3461,7 @@ const GlossaryExplorer = ({glossaries, terms, onOpenTerm, initialGlossary}) => {
           {!t ? <div style={{padding:"22px 18px",fontSize:11.5,color:"#64748b"}}>Select a term</div> : <>
             <div style={{padding:"16px"}}>
               <div style={{fontSize:15,fontWeight:700,color:"#0f172a"}}>{t.term}</div>
-              <div style={{fontSize:11,color:"#64748b",marginTop:3}}>{(GLOSSARY_TERM_TYPES[t.termType||"Term"]||{}).l} · {(glossaries.find(x=>x.id===t.glossary)||{}).name} · {t.status||t.cert}</div>
+              <div style={{fontSize:11,color:"#64748b",marginTop:3}}>{(glossaries.find(x=>x.id===t.glossary)||{}).name} · {t.status||t.cert}</div>
               <div style={{fontSize:11.5,color:"#475569",lineHeight:1.55,marginTop:8}}>{t.definition||"No definition"}</div>
               {(t.synonyms||[]).length>0 && <div style={{fontSize:11,color:"#64748b",marginTop:6}}>Also called: {t.synonyms.join(", ")}</div>}
               <div style={{marginTop:10}}><Btn small onClick={()=>onOpenTerm&&onOpenTerm(t.id)}>Open term</Btn></div>
@@ -3566,6 +3568,15 @@ const glLinkedRows = (term, slStore) => {
     ...glClassesOf(term.id).map(({o,c})=>({key:`o_${o.id}_${c.id}`, object:"Ontology", type:"Class", name:c.name, where:o.name, ont:o})),
   ];
 };
+// What a term is used as, read from its links: "Metric" when a semantic model metric
+// carries it, "Class" when an ontology class does, and so on.
+const glUsedAs = (term, slStore) => [...new Set(glLinkedRows(term, slStore||{}).filter(r=>r.object!=="Catalog").map(r=>r.type))];
+const GL_LINK_FILTERS = [{k:"all",l:"All"},{k:"Semantic model",l:"Semantic model"},{k:"Ontology",l:"Ontology"},{k:"Catalog",l:"Catalog"},{k:"none",l:"Not linked"}];
+const glLinkedTo = (term, slStore, k) => {
+  if(!k || k==="all") return true;
+  const objs = new Set(glLinkedRows(term, slStore||{}).map(r=>r.object));
+  return k==="none" ? objs.size===0 : objs.has(k);
+};
 const GlTermLinkedTab = ({term, slStore, onNav, onToast}) => {
   useOnt();
   const rows = glLinkedRows(term, slStore);
@@ -3640,7 +3651,7 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
   const [expCat,     setExpCat]     = useState({"c1":true,"c2":true});
   const [q,          setQ]          = useState("");
   const [termTab,    setTermTab]    = useState("overview");
-  const [typeF,      setTypeF]      = useState("all");   // Term / Concept / Metric / Dimension
+  const [typeF,      setTypeF]      = useState("all");   // linked to: all / Semantic model / Ontology / Catalog / none
   const [glView,     setGlView]     = useState("list");  // list | graph
   const [mapCon,     setMapCon]     = useState(null);   // concept opened from the map
   const [commentText,setCommentText]= useState("");
@@ -3678,7 +3689,7 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
   const term      = selTerm ? terms.find(t=>t.id===selTerm) : null;
   const catTerms  = selCat ? terms.filter(t=>t.glossary===selG&&t.category===selCat) : [];
   const _allInGloss        = terms.filter(t=>t.glossary===selG);
-  const allTermsInGlossary = typeF==="all" ? _allInGloss : _allInGloss.filter(t=>(t.termType||"Term")===typeF);
+  const allTermsInGlossary = _allInGloss.filter(t=>glLinkedTo(t, slStore, typeF));
   const searchResults = q.trim().length>1
     ? terms.filter(t=>t.term.toLowerCase().includes(q.toLowerCase())||t.definition?.toLowerCase().includes(q.toLowerCase()))
     : [];
@@ -3773,7 +3784,7 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
       glossary:form.glossary||selG,category:"",
       domain:form.domain||"Commerce",owner:(form.owners||[])[0]||meHandle,owners:form.owners||[],
       steward:(form.stewards||[])[0]||"",stewards:form.stewards||[],linked:0,
-      cert:form.cert||"Draft", status:form.cert||"Draft", termType:form.termType||"Term",
+      cert:form.cert||"Draft", status:form.cert||"Draft", termType:"Term",
       synonyms:(form.synonymsText||"").split(",").map(x=>x.trim()).filter(Boolean),
       definition:form.definition||"",relatedTerms:[],tags:[],refs:[],
       linkedAssets:[],readme:"",
@@ -3786,7 +3797,7 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
   const doUpdateTerm = () => {
     if(termFormErrors(true).length) return;
     setTerms(p=>p.map(t=>t.id===modal.data.id?{...t,term:form.term.trim(),definition:form.definition??t.definition,domain:form.domain||t.domain,glossary:form.glossary||t.glossary,cert:form.cert||t.cert,status:form.cert||t.status||t.cert,
-      termType:form.termType||t.termType||"Term", synonyms:form.synonymsText!=null?form.synonymsText.split(",").map(x=>x.trim()).filter(Boolean):t.synonyms,
+      termType:"Term", synonyms:form.synonymsText!=null?form.synonymsText.split(",").map(x=>x.trim()).filter(Boolean):t.synonyms,
       ...(form.owners?{owners:form.owners,owner:form.owners[0]||""}:{}),...(form.stewards?{stewards:form.stewards,steward:form.stewards[0]||""}:{})}:t));
     closeModal(); onToast("Term updated","success");
   };
@@ -3934,9 +3945,8 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
           <div>
             <div style={{display:"flex",alignItems:"center",gap:7,flexWrap:"wrap"}}>
               <div style={{fontSize:13,fontWeight:700,color:T.text}}>{t.term}</div>
-              {(()=>{ const tt=GLOSSARY_TERM_TYPES[t.termType||"Term"]; return (
-                <span title={tt.d} style={{fontSize:9.5,fontWeight:700,padding:"1px 6px",borderRadius:4,background:`${tt.c}18`,color:tt.c,border:`1px solid ${tt.c}35`,whiteSpace:"nowrap"}}>{tt.icon} {tt.l}</span>
-              );})()}
+              {glUsedAs(t, slStore).map(u=>(
+                <span key={u} title={`Linked as ${u.toLowerCase()}`} style={{fontSize:9.5,fontWeight:600,padding:"1px 6px",borderRadius:4,background:T.bgElevated,color:T.textSub,border:`1px solid ${T.border}`,whiteSpace:"nowrap"}}>{u}</span>))}
             </div>
             
           </div>
@@ -4146,6 +4156,7 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
           <div style={{flex:1,minWidth:0,display:"flex",alignItems:"center",gap:8}}>
             <svg width="13" height="13" viewBox="0 0 14 14" fill="none" style={{flexShrink:0,color:T.textMuted}}><rect x="2" y="1.5" width="10" height="11" rx="1.5" stroke="currentColor" strokeWidth="1.2"/><path d="M4.5 5.5h5M4.5 8h3.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round"/></svg>
             <span style={{fontSize:13,fontWeight:600,color:T.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.term}</span>
+                        {glUsedAs(t, slStore).map(u=><span key={u} title={`Linked as ${u.toLowerCase()}`} style={{fontSize:9.5,fontWeight:600,padding:"1px 6px",borderRadius:4,background:T.bgElevated,color:T.textSub,border:`1px solid ${T.border}`,whiteSpace:"nowrap",flexShrink:0}}>{u}</span>)}
             
           </div>
           <span style={{width:130,flexShrink:0,fontSize:12,color:T.textMuted}}>{glossary.name}</span>
@@ -4280,9 +4291,9 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
           })()}
           <div style={{padding:"0 28px 16px"}}>
             <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap",marginBottom:4}}>
-              {[{k:"all",l:"All"},...Object.entries(GLOSSARY_TERM_TYPES).map(([k,v])=>({k,l:v.l,c:v.c,icon:v.icon}))].map(ft=>{
+              {GL_LINK_FILTERS.map(ft=>{
                 const on = typeF===ft.k;
-                const n  = ft.k==="all" ? _allInGloss.length : _allInGloss.filter(t=>(t.termType||"Term")===ft.k).length;
+                const n  = _allInGloss.filter(t=>glLinkedTo(t, slStore, ft.k)).length;
                 return (
                   <button key={ft.k} onClick={()=>setTypeF(ft.k)}
                     style={{padding:"5px 11px",borderRadius:7,cursor:"pointer",fontSize:11.5,fontWeight:600,
@@ -4299,7 +4310,7 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
           </div>
 
           {glView==="graph" && <div style={{padding:"0 28px 28px"}}>
-            <GlossaryExplorer glossaries={glossaries} terms={glRelTerms(terms).filter(t=>typeF==="all" || (t.termType||"Term")===typeF)} initialGlossary={selG} onOpenTerm={(id)=>{ setGlView("list"); goToTerm(id); }}/>
+            <GlossaryExplorer glossaries={glossaries} terms={glRelTerms(terms).filter(t=>glLinkedTo(t, slStore, typeF))} initialGlossary={selG} onOpenTerm={(id)=>{ setGlView("list"); goToTerm(id); }}/>
           </div>}
 
           {glView==="graph" ? null : allTermsInGlossary.length===0?(
@@ -4333,6 +4344,7 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
                           <div style={{flex:1,minWidth:0,display:"flex",alignItems:"center",gap:8}}>
                             <svg width="13" height="13" viewBox="0 0 14 14" fill="none" style={{flexShrink:0,color:T.textMuted}}><rect x="2" y="1.5" width="10" height="11" rx="1.5" stroke="currentColor" strokeWidth="1.2"/><path d="M4.5 5.5h5M4.5 8h3.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round"/></svg>
                             <span style={{fontSize:13,fontWeight:600,color:T.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.term}</span>
+                        {glUsedAs(t, slStore).map(u=><span key={u} title={`Linked as ${u.toLowerCase()}`} style={{fontSize:9.5,fontWeight:600,padding:"1px 6px",borderRadius:4,background:T.bgElevated,color:T.textSub,border:`1px solid ${T.border}`,whiteSpace:"nowrap",flexShrink:0}}>{u}</span>)}
                             
                           </div>
                           <div style={{width:130,flexShrink:0,paddingLeft:12}}>
@@ -4361,6 +4373,7 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
                       <div style={{flex:1,minWidth:0,display:"flex",alignItems:"center",gap:8}}>
                         <svg width="13" height="13" viewBox="0 0 14 14" fill="none" style={{flexShrink:0,color:T.textMuted}}><rect x="2" y="1.5" width="10" height="11" rx="1.5" stroke="currentColor" strokeWidth="1.2"/><path d="M4.5 5.5h5M4.5 8h3.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round"/></svg>
                         <span style={{fontSize:13,fontWeight:600,color:T.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.term}</span>
+                        {glUsedAs(t, slStore).map(u=><span key={u} title={`Linked as ${u.toLowerCase()}`} style={{fontSize:9.5,fontWeight:600,padding:"1px 6px",borderRadius:4,background:T.bgElevated,color:T.textSub,border:`1px solid ${T.border}`,whiteSpace:"nowrap",flexShrink:0}}>{u}</span>)}
                       </div>
                       <div style={{width:130,flexShrink:0,paddingLeft:12}}>
                         <span style={{fontSize:10.5,fontWeight:700,padding:"3px 10px",borderRadius:99,background:cm.bg,color:cm.color,border:`1px solid ${cm.border}`,display:"inline-flex",alignItems:"center",gap:4}}>{cm.icon} {t.cert}</span>
@@ -4846,8 +4859,7 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
               <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
                 <div><GlLabel>Glossary</GlLabel><GlSelect value={form.glossary||selG||"g1"} onChange={e=>setForm(f=>({...f,glossary:e.target.value}))}>{glossaries.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</GlSelect></div>
                 <div><GlLabel>Status</GlLabel><GlSelect value={form.cert||"Draft"} onChange={e=>setForm(f=>({...f,cert:e.target.value}))}>{["Draft","In Review"].map(c=><option key={c}>{c}</option>)}</GlSelect></div>
-                <div><GlLabel>Type</GlLabel><GlSelect value={form.termType||"Term"} onChange={e=>setForm(f=>({...f,termType:e.target.value}))}>{Object.keys(GLOSSARY_TERM_TYPES).map(k=><option key={k} value={k}>{GLOSSARY_TERM_TYPES[k].l}</option>)}</GlSelect></div>
-                <div><GlLabel>Domain</GlLabel><GlSelect value={form.domain||"Commerce"} onChange={e=>setForm(f=>({...f,domain:e.target.value}))}>{["Commerce","Finance","Product","Marketing","Procurement"].map(d=><option key={d}>{d}</option>)}</GlSelect></div>
+                                <div><GlLabel>Domain</GlLabel><GlSelect value={form.domain||"Commerce"} onChange={e=>setForm(f=>({...f,domain:e.target.value}))}>{["Commerce","Finance","Product","Marketing","Procurement"].map(d=><option key={d}>{d}</option>)}</GlSelect></div>
                 <TagPeoplePicker label="Owner(s)" addLabel="Add owner" people={form.owners||[]} setPeople={v=>setForm(f=>({...f,owners:v}))}/>
                 <TagPeoplePicker label="Steward(s)" addLabel="Add steward" people={form.stewards||[]} setPeople={v=>setForm(f=>({...f,stewards:v}))}/>
               </div>
@@ -45865,7 +45877,7 @@ const OntClassDrawer = ({o, cls, onClose, onToast, onAsset, apply}) => {
     <div style={{display:"flex",gap:12}}>
       <div style={{flex:1}}><OntField label="Parent classes"><OntMulti value={[d.parent, ...(d.parents||[])].filter(Boolean)} onChange={v=>setD({...d, parent:v[0]||null, parents:v.slice(1)})}
         placeholder="Add a parent class" options={o.classes.filter(x=>x.id!==d.id).map(x=>({v:x.id,l:x.name}))}/></OntField></div>
-      <div style={{flex:1}}><OntField label="Glossary term"><SLSelect value={d.termId||""} onChange={e=>setD({...d,termId:e.target.value||null})} options={[{v:"",l:"—"}, ...concepts.map(t=>({v:t.id,l:`${t.term} · ${t.termType||"Term"}`}))]}/></OntField></div>
+      <div style={{flex:1}}><OntField label="Glossary term"><SLSelect value={d.termId||""} onChange={e=>setD({...d,termId:e.target.value||null})} options={[{v:"",l:"—"}, ...concepts.map(t=>({v:t.id,l:t.term}))]}/></OntField></div>
     </div>
   </>;
   const relsOut = o.rels.filter(r=>r.from===d.id);
@@ -50601,7 +50613,7 @@ const SLModelSidebar = ({mdl, ents, dims, facts, mets, gTerms, onPatch, onToast}
   const terms    = mdl.terms    || [];
   const USERS = ["sarah.kim","maya.chen","alex.wu","dev.patel","james.oh","priya.nair","lisa.ray"];
   const TAGS  = ["revenue","KPI","finance","commerce","PII","certified","board-pack"];
-  const TERMS = (gTerms||[]).filter(t=>t.termType==="Metric"||GT_CONCEPT_IDS.has(t.id)).map(t=>t.term);
+  const TERMS = (gTerms||[]).map(t=>t.term);
   const toggle = (key, list, v) => onPatch({[key]: list.includes(v) ? list.filter(x=>x!==v) : [...list, v]});
   const Sec = ({children, last}) => (
     <div style={{padding:"16px",borderBottom:last?"none":`1px solid ${T.border}`}}>{children}</div>
@@ -51430,7 +51442,7 @@ const SLDimFactDrawer = ({open, kind, field, lockEntity, entities, dims, facts, 
   const isDim = d.role === "dimension";
   const ent = entities.find(e=>e.id===d.entity);
   const spare = slSpareColumns(ent, dims, facts);
-  const dimTerms = (gTerms||[]).filter(t=>t.termType==="Dimension");
+  const dimTerms = (gTerms||[]);
   const computed = d.mode==="calculation";
   const ready = d.entity && d.column && d.name.trim() && (!computed || d.expr.trim());
 
@@ -52051,7 +52063,7 @@ const CtxRelDrawer = ({initial, onClose, onToast}) => {
       onClose={onClose} footer={<><Btn ghost onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={submit} disabled={!!(live&&!live.ok)} title={live&&!live.ok?live.errors[0].msg:undefined}>{editing?"Save":"Propose"}</Btn></>}>
       <div><CtxLabel req>Source term</CtxLabel>
         <CtxSel ariaLabel="Source term" value={f.from} onChange={v=>{setF(p=>({...p,from:v,type:"",to:""}));setErrs(null);}}>
-          <option value="">Select…</option>{terms.map(t=><option key={t.id} value={t.id}>{t.term} · {t.termType||"Term"}</option>)}
+          <option value="">Select…</option>{terms.map(t=><option key={t.id} value={t.id}>{t.term}</option>)}
         </CtxSel></div>
       <div><CtxLabel req>Relationship</CtxLabel>
         <CtxSel ariaLabel="Relationship type" value={f.type} onChange={v=>{setF(p=>({...p,type:v,to:""}));setErrs(null);}} disabled={!f.from}>
@@ -52061,7 +52073,7 @@ const CtxRelDrawer = ({initial, onClose, onToast}) => {
       <div><CtxLabel req>Target term</CtxLabel>
         <CtxSel ariaLabel="Target term" value={f.to} onChange={v=>{setF(p=>({...p,to:v}));setErrs(null);}} disabled={!f.type}>
           <option value="">{f.type?(targets.length?"Select…":"No term of an allowed type"):"Choose a relationship first"}</option>
-          {targets.map(t=><option key={t.id} value={t.id}>{t.term} · {t.termType||"Term"}</option>)}
+          {targets.map(t=><option key={t.id} value={t.id}>{t.term}</option>)}
         </CtxSel></div>
       <div><CtxLabel>Note</CtxLabel><CtxInput multiline rows={2} ariaLabel="Note" value={f.note} onChange={v=>setF(p=>({...p,note:v}))} placeholder="Why this holds"/></div>
       {f.from&&f.to&&rt&&<div style={{fontSize:12,color:T.textSub,padding:"10px 12px",background:T.bgElevated,borderRadius:8}}>
@@ -52124,7 +52136,7 @@ const CtxLinkDrawer = ({initial, onClose, onToast}) => {
       <div><CtxLabel req>Glossary term</CtxLabel>
         <CtxSel ariaLabel="Glossary term" value={f.termId} onChange={v=>{setF(p=>({...p,termId:v}));setErrs(null);}} disabled={!kind}>
           <option value="">{kind?`Select a ${allowed.join(" / ")} term…`:"Choose an element first"}</option>
-          {terms.map(t=><option key={t.id} value={t.id}>{t.term} · {t.termType||"Term"} · {t.status}</option>)}
+          {terms.map(t=><option key={t.id} value={t.id}>{t.term} · {t.status}</option>)}
         </CtxSel></div>
       <div><CtxLabel>Note</CtxLabel><CtxInput multiline rows={2} ariaLabel="Note" value={f.note} onChange={v=>setF(p=>({...p,note:v}))} placeholder="Evidence for the reviewer"/></div>
       <CtxErrors errors={errs || (live && !live.ok ? live.errors : null)}/>
@@ -52793,7 +52805,7 @@ const CtxImpact = ({target, setTarget, onNav}) => {
   const visModels = _slState.models.filter(m=>CTX.canSeeDomain(persona,m.domain));
   const visEnt = new Set(visModels.flatMap(m=>m.entityIds||[]));
   const options = {
-    term: w.terms.filter(ctxTermVisible).map(t=>({id:t.id, name:`${t.term} (${t.termType||"Term"})`})),
+    term: w.terms.filter(ctxTermVisible).map(t=>({id:t.id, name:t.term})),
     metric: _slState.metrics.filter(m=>visModels.some(x=>x.id===m.model)).map(m=>({id:m.id, name:m.name})),
     field: _slState.dims.filter(d=>visEnt.has(d.entity)).map(d=>({id:d.id, name:CTX.elementName(_slState,"field",d)})),
     measure: _slState.facts.filter(d=>visEnt.has(d.entity)).map(d=>({id:d.id, name:CTX.elementName(_slState,"measure",d)})),

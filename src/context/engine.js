@@ -22,17 +22,19 @@ const nowIso = (now) => (now ? new Date(now) : new Date()).toISOString();
 // Types are data. `from`/`to` list the glossary term types allowed at each end;
 // `acyclic` types are hierarchies or derivations where a loop is meaningless;
 // `symmetric` types are stored once and read the same from both ends.
+// Terms carry no type, so every relationship is open to any term.
+const ANY_TERM = ["Term", "Concept", "Metric", "Dimension"];
 export const REL_TYPES = {
-  is_a:            { l: "is a kind of",       inv: "has kind",              from: ["Concept"], to: ["Concept"], acyclic: true },
-  part_of:         { l: "is part of",         inv: "contains",              from: ["Concept"], to: ["Concept"], acyclic: true },
-  placed_by:       { l: "is placed by",       inv: "places",                from: ["Concept"], to: ["Concept"] },
-  belongs_to:      { l: "belongs to",         inv: "has",                   from: ["Concept"], to: ["Concept"] },
-  paid_by:         { l: "is paid by",         inv: "pays for",              from: ["Concept"], to: ["Concept"] },
-  supplied_by:     { l: "is supplied by",     inv: "supplies",              from: ["Concept"], to: ["Concept"] },
-  classifies:      { l: "classifies",         inv: "is classified by",      from: ["Dimension"], to: ["Concept"] },
-  measures:        { l: "measures",           inv: "is measured by",        from: ["Metric"], to: ["Concept"] },
-  calculated_from: { l: "is calculated from", inv: "is an input to",        from: ["Metric"], to: ["Metric"], acyclic: true },
-  related_to:      { l: "is related to",      inv: "is related to",         from: ["Term", "Concept", "Metric", "Dimension"], to: ["Term", "Concept", "Metric", "Dimension"], symmetric: true },
+  is_a:            { l: "is a kind of",       inv: "has kind",              from: ANY_TERM, to: ANY_TERM, acyclic: true },
+  part_of:         { l: "is part of",         inv: "contains",              from: ANY_TERM, to: ANY_TERM, acyclic: true },
+  placed_by:       { l: "is placed by",       inv: "places",                from: ANY_TERM, to: ANY_TERM },
+  belongs_to:      { l: "belongs to",         inv: "has",                   from: ANY_TERM, to: ANY_TERM },
+  paid_by:         { l: "is paid by",         inv: "pays for",              from: ANY_TERM, to: ANY_TERM },
+  supplied_by:     { l: "is supplied by",     inv: "supplies",              from: ANY_TERM, to: ANY_TERM },
+  classifies:      { l: "classifies",         inv: "is classified by",      from: ANY_TERM, to: ANY_TERM },
+  measures:        { l: "measures",           inv: "is measured by",        from: ANY_TERM, to: ANY_TERM },
+  calculated_from: { l: "is calculated from", inv: "is an input to",        from: ANY_TERM, to: ANY_TERM, acyclic: true },
+  related_to:      { l: "is related to",      inv: "is related to",         from: ANY_TERM, to: ANY_TERM, symmetric: true },
 };
 
 export const REL_STATUS = { approved: "Approved", proposed: "Proposed", rejected: "Rejected", removed: "Removed" };
@@ -131,10 +133,10 @@ export function removeRelationship(rels, id, actor, note, now) {
 // dataset.concept) so every existing screen that reads those keeps working.
 // Proposals, rejections and history live in link records.
 export const LINK_KINDS = {
-  metric:  { coll: "metrics",  field: "termId",  allowed: ["Metric", "Term"],              l: "Metric" },
-  field:   { coll: "dims",     field: "termId",  allowed: ["Dimension", "Term", "Metric"], l: "Field" },
-  measure: { coll: "facts",    field: "termId",  allowed: ["Metric", "Term", "Dimension"], l: "Field" },
-  dataset: { coll: "entities", field: "concept", allowed: ["Concept"],                     l: "Dataset" },
+  metric:  { coll: "metrics",  field: "termId",  allowed: ["Metric", "Term", "Dimension", "Concept"], l: "Metric" },
+  field:   { coll: "dims",     field: "termId",  allowed: ["Dimension", "Term", "Metric", "Concept"], l: "Field" },
+  measure: { coll: "facts",    field: "termId",  allowed: ["Metric", "Term", "Dimension", "Concept"], l: "Field" },
+  dataset: { coll: "entities", field: "concept", allowed: ["Concept", "Term", "Metric", "Dimension"], l: "Dataset" },
 };
 
 export function elementOf(sl, kind, id) {

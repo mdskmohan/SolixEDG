@@ -28,7 +28,7 @@ test("checkRelation: self, duplicate, metric-only, parent cycle", () => {
   const ts = terms();
   assert.equal(G.checkRelation(ts[0], ts, { type: "related", to: "p" }), "A term cannot relate to itself");
   assert.equal(G.checkRelation(ts[2], ts, { type: "sameAs", to: "c" }), "This relationship already exists");
-  assert.match(G.checkRelation(ts[0], ts, { type: "calculatedFrom", to: "c" }), /metric/);
+  assert.equal(G.checkRelation(ts[0], ts, { type: "calculatedFrom", to: "c" }), null);  // no type gate on terms
   assert.equal(G.checkRelation(ts[0], ts, { type: "broader", to: "c" }), "That would make the term its own parent");
   assert.equal(G.checkRelation(ts[3], ts, { type: "related", to: "c" }), null);
 });
