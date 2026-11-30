@@ -19,12 +19,14 @@ export const NS = {
   owl: "http://www.w3.org/2002/07/owl#", xsd: "http://www.w3.org/2001/XMLSchema#", sh: "http://www.w3.org/ns/shacl#",
   skos: "http://www.w3.org/2004/02/skos/core#", dash: "http://datashapes.org/dash#", dcterms: "http://purl.org/dc/terms/",
   edg: "https://edg.solix.com/def#", cat: "https://edg.solix.com/catalog/",
+  schema: "https://schema.org/", prov: "http://www.w3.org/ns/prov#",
 };
 const RDF_TYPE = NS.rdf + "type";
 export const X = (c) => { const m = /^([a-z]+):(.*)$/.exec(c); return m && NS[m[1]] != null ? NS[m[1]] + m[2] : c; };
 export const curie = (iri, extra = {}) => {
   const all = { ...extra, ...NS };
-  for (const [k, v] of Object.entries(all)) if (v && String(iri).startsWith(v) && /^[A-Za-z0-9_.-]*$/.test(String(iri).slice(v.length))) return `${k}:${String(iri).slice(v.length)}`;
+  // A term in a known namespace is written prefix:local; the namespace itself stays <iri>.
+  for (const [k, v] of Object.entries(all)) if (v && String(iri).startsWith(v) && /^[A-Za-z0-9_.-]+$/.test(String(iri).slice(v.length))) return `${k}:${String(iri).slice(v.length)}`;
   return `<${iri}>`;
 };
 export const XSD = { string: "xsd:string", integer: "xsd:integer", long: "xsd:long", decimal: "xsd:decimal", double: "xsd:double", float: "xsd:float",
@@ -150,6 +152,11 @@ export function owlTriples(ont) {
   });
   const CHAR = { transitive: "owl:TransitiveProperty", symmetric: "owl:SymmetricProperty", asymmetric: "owl:AsymmetricProperty",
     reflexive: "owl:ReflexiveProperty", irreflexive: "owl:IrreflexiveProperty", inverseFunctional: "owl:InverseFunctionalProperty" };
+  // A relationship based on a standard term keeps its own domain and range and is a
+  // sub-property of the standard one; the standard term is declared, never redefined.
+  const declared = new Set();
+  const reuse = (local, std) => { if (!local || !std) return; L.push(T(local, X("rdfs:subPropertyOf"), id(std)));
+    if (!declared.has(std)) { declared.add(std); L.push(T(std, RDF_TYPE, id(X("owl:ObjectProperty")))); } };
   (o.rels || []).forEach((r) => {
     if (!C(r.from) || !C(r.to)) return;
     L.push(T(r.iri, RDF_TYPE, id(X("owl:ObjectProperty"))), T(r.iri, X("rdfs:label"), lit(r.name)),
@@ -162,12 +169,14 @@ export function owlTriples(ont) {
     (r.characteristics || []).forEach((k) => { if (CHAR[k]) types.add(CHAR[k]); });
     types.forEach((t) => L.push(T(r.iri, RDF_TYPE, id(X(t)))));
     if (r.parentRel && R(r.parentRel)) L.push(T(r.iri, X("rdfs:subPropertyOf"), id(R(r.parentRel).iri)));
+    if (r.std && r.std.iri) reuse(r.iri, r.std.iri);
     if ((r.chain || []).length === 2 && r.chain.every((x) => R(x))) L.push(T(r.iri, X("owl:propertyChainAxiom"), { list: r.chain.map((x) => id(R(x).iri)) }));
     dep(r.iri, r);
     if (r.required) restrict(C(r.from), r.iri, "min", C(r.to), 1, true);
     if (r.inverseIri) {
       L.push(T(r.inverseIri, RDF_TYPE, id(X("owl:ObjectProperty"))), T(r.inverseIri, X("rdfs:label"), lit(r.inverse)),
         T(r.inverseIri, X("owl:inverseOf"), id(r.iri)), T(r.inverseIri, X("rdfs:domain"), id(C(r.to))), T(r.inverseIri, X("rdfs:range"), id(C(r.from))));
+      if (r.std && r.std.inverseIri) reuse(r.inverseIri, r.std.inverseIri);
     }
   });
   (o.individuals || []).forEach((x) => {

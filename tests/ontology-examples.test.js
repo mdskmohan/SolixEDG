@@ -69,3 +69,22 @@ test("OWL file holds meaning only: no tables or columns", () => {
   for (const t of ["CUSTOMERS.", "CRM_ACCOUNTS", "BUYER_ID", "edg:"]) assert.ok(!owl.includes(t), t);
   assert.ok(owl.includes("owl#ObjectProperty") && owl.includes("owl#DatatypeProperty") && owl.includes("owl:hasKey"));
 });
+
+test("standard relationship: own property, sub-property of the standard term, never redefined", async () => {
+  const ENG = await import("../src/ontology/engine.js");
+  const o = { ...o2c, rels: o2c.rels.map((r) => r.id === "o2c_r_placed" ? { ...r, std: { iri: "https://schema.org/customer" } } : r) };
+  const tr = M.owlTriples(o);
+  const placed = o.rels.find((r) => r.id === "o2c_r_placed");
+  const iri = M.ensureIris(o).rels.find((r) => r.id === "o2c_r_placed").iri;
+  // the ontology's own property keeps its domain and range and points at the standard term
+  assert.ok(tr.some((t) => t.s === iri && t.p.endsWith("#subPropertyOf") && t.o.id === "https://schema.org/customer"));
+  assert.ok(tr.some((t) => t.s === iri && t.p.endsWith("#domain")));
+  // the standard term is declared, and nothing is said about its domain or range
+  assert.ok(tr.some((t) => t.s === "https://schema.org/customer" && t.o.id && t.o.id.endsWith("#ObjectProperty")));
+  assert.ok(!tr.some((t) => t.s === "https://schema.org/customer" && /#(domain|range)$/.test(t.p)));
+  // valid RDF/XML and a Turtle round trip that keeps the link
+  const xml = M.toRdfXml(tr);
+  assert.match(xml, /<rdfs:subPropertyOf rdf:resource="https:\/\/schema.org\/customer"\/>/);
+  const back = ENG.importTurtle ? ENG.importTurtle(M.writeTurtle(tr, { o2c: o.namespace })) : null;
+  if (back && back.rels) assert.equal(back.rels.find((r) => r.name === placed.name).std.iri, "https://schema.org/customer");
+});

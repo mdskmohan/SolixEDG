@@ -19,7 +19,7 @@ import * as GLG from "./src/glossary/graph.js";
 import * as KG from "./src/kg/engine.js";
 import * as KGOPS from "./src/kg/ops.js";
 import * as AXM from "./src/access/model.js";
-import { IMPORT_SAMPLES as ONT_IMPORT_SAMPLES, IMPORT_SOURCES as ONT_IMPORT_SOURCES } from "./src/ontology/standards.js";
+import { IMPORT_SAMPLES as ONT_IMPORT_SAMPLES, IMPORT_SOURCES as ONT_IMPORT_SOURCES, STD_RELATIONS as ONT_STD_RELS } from "./src/ontology/standards.js";
 import { createStorageAdapter, mergeSaved, tombstonesOf, resetSeeded } from "./src/context/persist.js";
 
 // ─────────────────────────────────────────────
@@ -46337,6 +46337,17 @@ const OntRelDrawer = ({o, rel, onClose, onToast, apply}) => {
   const relOpts = o.rels.filter(r=>r.id!==d.id).map(r=>({v:r.id,l:`${(ontClass(o,r.from)||{}).name} ${r.name} ${(ontClass(o,r.to)||{}).name}`}));
   const [syn, setSyn] = useState(((rel&&rel.synonyms)||[]).join(", "));
   const opts = o.classes.map(c=>({v:c.id,l:c.name}));
+  // The relationship is picked from standard terms (Dublin Core, schema.org, PROV) or
+  // named freely. A standard pick becomes this ontology's own property, declared a
+  // sub-property of the standard term in the OWL file.
+  const [relCustom, setRelCustom] = useState(()=>!!(rel && rel.id && !(rel.std && rel.std.iri)));
+  const pickRel = (v) => {
+    if(v==="__custom"){ setRelCustom(true); setD(x=>({...x, std:null})); return; }
+    const s = ONT_STD_RELS.find(x=>x.iri===v); if(!s) return;
+    setRelCustom(false);
+    setD(x=>({...x, name:s.label, inverse:s.inverse ? s.inverse.label : "", std:{iri:s.iri, vocab:s.vocab, ...(s.inverse ? {inverseIri:s.inverse.iri} : {})},
+      characteristics: s.symmetric ? [...new Set([...(x.characteristics||[]), "symmetric"])] : (x.characteristics||[])}));
+  };
   // The relationship is defined between classes; in the data it is linked once per
   // table of the source class: the column there (ORDERS.BUYER_ID) and the table and
   // key of the target class it points at (CUSTOMERS.CUSTOMER_ID).
@@ -46372,7 +46383,10 @@ const OntRelDrawer = ({o, rel, onClose, onToast, apply}) => {
       <Btn ghost onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={save}>{isNew?"Add relationship":"Save"}</Btn></>}>
       <div style={{display:"flex",gap:10,alignItems:"flex-end"}}>
         <div style={{flex:1}}><OntField label="Source class"><SLSelect value={d.from} onChange={e=>{ const v = e.target.value; setD({...d,from:v}); setLinks([newLink(v)]); }} placeholder="Select a class" options={opts}/></OntField></div>
-        <div style={{flex:1}}><OntField label="Relationship name"><Input2 value={d.name} onChange={e=>setD({...d,name:e.target.value, inverse:d.inverse||OAI.INVERSES[e.target.value.trim().toLowerCase()]||""})} placeholder="e.g. placed by"/></OntField></div>
+        <div style={{flex:1}}><OntField label="Relationship"><SLSelect value={d.std&&d.std.iri ? d.std.iri : relCustom ? "__custom" : ""} onChange={e=>pickRel(e.target.value)} placeholder="Select a relationship"
+          options={[...ONT_STD_RELS.map(x=>({v:x.iri, l:`${x.label} · ${x.vocab}`})), {v:"__custom", l:"Custom name…"}]}/>
+          {relCustom && <div style={{marginTop:6}}><Input2 value={d.name} onChange={e=>setD({...d,name:e.target.value, inverse:d.inverse||OAI.INVERSES[e.target.value.trim().toLowerCase()]||""})} placeholder="e.g. placed by"/></div>}
+          {d.std && d.std.iri && <div style={{fontSize:10.5,color:T.textMuted,marginTop:4,fontFamily:"ui-monospace,monospace"}}>sub-property of {d.std.iri}</div>}</OntField></div>
         <div style={{flex:1}}><OntField label="Target class"><SLSelect value={d.to} onChange={e=>setD({...d,to:e.target.value})} placeholder="Select a class" options={opts}/></OntField></div>
       </div>
       <OntField label="Identifier · IRI"><div style={{fontSize:12,color:T.textSub,fontFamily:"ui-monospace,monospace",padding:"8px 10px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8}}>{iri}</div></OntField>

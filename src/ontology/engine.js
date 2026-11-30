@@ -149,6 +149,7 @@ export function toTurtle(ont) {
   (ont.rels || []).forEach((r) => {
     const parts = [`${p}:${propSlug(r.name)} a owl:ObjectProperty`, `rdfs:label ${lit(r.name)}`, `rdfs:domain ${C(r.from)}`, `rdfs:range ${C(r.to)}`];
     if (r.inverse) parts.push(`owl:inverseOf ${p}:${propSlug(r.inverse)}`);
+    if (r.std && r.std.iri) parts.push(`rdfs:subPropertyOf <${r.std.iri}>`);
     if (r.cardinality === "many_to_one" || r.cardinality === "one_to_one") parts.push("a owl:FunctionalProperty");
     if (r.desc) parts.push(`rdfs:comment ${lit(r.desc)}`);
     L.push(parts.join(" ;\n  ") + " .", "");
@@ -282,7 +283,11 @@ export function importTurtle(text) {
     const d = val(x.s, RDFS + "domain"), g = val(x.s, RDFS + "range");
     if (!d || !g || !cOf(d.id) || !cOf(g.id)) return;
     const inv = val(x.s, OWL + "inverseOf");
+    // A sub-property of a term outside this file is a reused standard relationship.
+    const sup = vals(x.s, RDFS + "subPropertyOf").find((o) => o.id && !T.some((y) => y.s === o.id && y.p === RDFS + "domain"));
+    const supInv = inv && vals(inv.id, RDFS + "subPropertyOf").find((o) => o.id && !T.some((y) => y.s === o.id && y.p === RDFS + "domain"));
     rels.push({ id: `r_${slug(local(x.s))}`, from: cOf(d.id).id, to: cOf(g.id).id, name: label(x.s).toLowerCase(),
+      ...(sup ? { std: { iri: sup.id, ...(supInv ? { inverseIri: supInv.id } : {}) } } : {}),
       inverse: inv ? humanize(local(inv.id)).toLowerCase() : "", cardinality: isA(x.s, OWL + "FunctionalProperty") ? "many_to_one" : "",
       kind: "association", desc: (val(x.s, RDFS + "comment") || {}).lit || "" });
   });
