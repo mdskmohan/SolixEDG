@@ -45568,7 +45568,7 @@ const SmaiSettings = ({onToast}) => {
 // glossary keeps the word, the ontology keeps the thing. Logic lives in
 // src/ontology/ (engine.js, ai.js); this block is state and screens.
 
-const ONT_KEY = "solix-edg.prototype.ont.v3";
+const ONT_KEY = "solix-edg.prototype.ont.v4";
 const OAI_KEY = "solix-edg.prototype.oai.v1";
 
 // Seed: three worked examples (src/ontology/examples.js) — Order to Cash
@@ -45796,7 +45796,7 @@ const OntClassDrawer = ({o, cls, onClose, onToast, onAsset, apply}) => {
   const [syn, setSyn] = useState(((cls&&cls.synonyms)||[]).join(", "));
   const [maps, setMaps] = useState(()=> cls&&cls.id ? MAP.mappingsOf(o).filter(m=>m.classId===cls.id && ["dataset","table","field"].includes(m.kind)) : []);
   const [pickTables, setPickTables] = useState([]);   // catalog tables a new class is created from
-  const [pickCols, setPickCols] = useState({});       // merged column key → included
+  const [pick, setPick] = useState({});               // table → column → {on, key}: each column, and the property it becomes
   const [eqIri, setEqIri] = useState("");
   const [propOpen, setPropOpen] = useState(null);
   const concepts = _gtState.filter(t=>t.status!=="Deprecated");
@@ -45807,13 +45807,19 @@ const OntClassDrawer = ({o, cls, onClose, onToast, onAsset, apply}) => {
   const tableOfSrc = (m) => MAP.sourceTable(m, ctx);
   const at = () => new Date().toISOString();
   const colKey = (n) => String(n||"").toLowerCase();
-  // Columns of several tables merged by name, remembering which table has each.
-  const mergedCols = (tables) => { const out = [];
-    tables.forEach(t=>(SCHEMA[t]||[]).forEach(c=>{ let e = out.find(x=>x.key===colKey(c.name));
-      if(!e){ e = {key:colKey(c.name), name:c.name, type:c.type, pk:false, pii:false, nullable:true, desc:c.desc||"", in:{}}; out.push(e); }
-      e.in[t] = c.name; if(c.pk) e.pk = true; if(c.pii) e.pii = true; if(c.nullable===false) e.nullable = false; }));
-    return out; };
-  const merged = mergedCols(pickTables);
+  // New class from several tables: each table's columns are listed on their own.
+  // A column becomes a property (its key); columns sharing a key are one property,
+  // so VENDOR_NAME can be the same "Supplier name" as SUPPLIER_NAME. Same names match.
+  const pickRows = (t) => (SCHEMA[t]||[]).map(c=>({c, on:true, key:colKey(c.name), ...((pick[t]||{})[c.name]||{})}));
+  const draftKeys = (()=>{ const out = []; pickTables.forEach(t=>pickRows(t).forEach(r=>{ if(r.on && !out.includes(r.key)) out.push(r.key); })); return out; })();
+  // The column a property is named after: the one whose own name gives the key.
+  const keyCol = (k) => { for(const t of pickTables) for(const r of pickRows(t)) if(r.on && colKey(r.c.name)===k) return {t, c:r.c};
+    for(const t of pickTables) for(const r of pickRows(t)) if(r.on && r.key===k) return {t, c:r.c}; return null; };
+  // Property names read as words: SUPPLIER_NAME → Supplier Name.
+  const propName = (col) => slPretty(/[a-z]/.test(col) ? col : String(col).toLowerCase());
+  const keyName = (k) => { const x = keyCol(k); return x ? propName(x.c.name) : k; };
+  const setPickCol = (t, col, patch) => setPick(p=>({...p, [t]:{...(p[t]||{}), [col]:{on:true, key:colKey(col), ...((p[t]||{})[col]||{}), ...patch}}}));
+  const setPickAll = (t, on) => setPick(p=>({...p, [t]:Object.fromEntries((SCHEMA[t]||[]).map(c=>[c.name, {on:true, key:colKey(c.name), ...((p[t]||{})[c.name]||{}), on}]))}));
   const mkSource = (table) => { const a = ontAssetFor(table); const s = MAP.sourceFor(ctx, table, a?a.id:null);
     return {id:ONT.uid("map"), kind:s.kind, classId:d.id, target:s.target, status:"approved", by:me, at:at(), prov:{by:"human"}}; };
   const mkField = (srcM, pid, col) => { const table = MAP.sourceTable(srcM, ctx);
@@ -45843,7 +45849,6 @@ const OntClassDrawer = ({o, cls, onClose, onToast, onAsset, apply}) => {
   const setPicked = (tables) => {
     const added = tables.filter(t=>!pickTables.includes(t));
     setPickTables(tables);
-    if(added.length) setPickCols(p=>({...Object.fromEntries(mergedCols(added).map(c=>[c.key, true])), ...p}));
     if(!pickTables.length && tables.length){ const a = ontAssetFor(tables[0]);
       setD(p=>({...p, name:p.name||ontClassNameOf(tables[0]), desc:p.desc||(a&&a.description)||""})); }
   };
@@ -45856,10 +45861,12 @@ const OntClassDrawer = ({o, cls, onClose, onToast, onAsset, apply}) => {
     let m2 = maps;
     if(mode==="catalog"){
       const srcs = pickTables.map(mkSource);
-      const chosen = merged.filter(x=>pickCols[x.key]);
-      const props = chosen.map(x=>({id:ONT.uid("p"), name:slPretty(x.name), datatype:ontDT(x.type), required:!!x.pk||x.nullable===false, desc:x.desc||"", column:x.name}));
-      c = {...c, props:[...c.props, ...props]};
-      m2 = [...srcs, ...props.flatMap((pr,i)=>srcs.map(s=>{ const cn = chosen[i].in[tableOfSrc(s)]; return cn ? mkField(s, pr.id, cn) : null; }).filter(Boolean))];
+      const props = draftKeys.map(k=>{ const x = keyCol(k); const pk = pickTables.some(t=>pickRows(t).some(r=>r.on && r.key===k && r.c.pk));
+        return {k, p:{id:ONT.uid("p"), name:propName(x.c.name), datatype:ontDT(x.c.type), required:pk||x.c.nullable===false, desc:x.c.desc||"", column:x.c.name}}; });
+      c = {...c, props:[...c.props, ...props.map(x=>x.p)]};
+      // One field per table per property: a table's first column for a property wins.
+      m2 = [...srcs, ...srcs.flatMap(s=>{ const t = tableOfSrc(s), used = new Set();
+        return pickRows(t).filter(r=>r.on).map(r=>{ const pr = props.find(x=>x.k===r.key); if(!pr || used.has(pr.p.id)) return null; used.add(pr.p.id); return mkField(s, pr.p.id, r.c.name); }).filter(Boolean); })];
     }
     ap(x=>({...x,
       classes: x.classes.some(y=>y.id===c.id) ? x.classes.map(y=>y.id===c.id?c:y) : [...x.classes, c],
@@ -45953,52 +45960,56 @@ const OntClassDrawer = ({o, cls, onClose, onToast, onAsset, apply}) => {
           <OntMulti value={pickTables.map(t=>"t:"+t)} options={opts} onChange={v=>setPicked(v.map(x=>x.slice(2)))} placeholder={pickTables.length?"Add another table":"Select a catalog table"}/></OntField>
         {pickTables.length>0 && <>
           {identity}
-          <Head right={<>
-            <Btn small ghost onClick={()=>setPickCols(Object.fromEntries(merged.map(c=>[c.key, true])))}>Select all</Btn>
-            <Btn small ghost onClick={()=>setPickCols({})}>Clear</Btn>
-            {pickTables.length===1 && <OntCatalogLink table={pickTables[0]} onAsset={onAsset}/>}</>}>
-            Properties · {merged.filter(c=>pickCols[c.key]).length} of {merged.length}</Head>
-          <OntTable empty="These tables have no columns in the catalog" onRow={r=>setPickCols(p=>({...p,[r.key]:!p[r.key]}))}
-            cols={[{l:"",w:"28px"},{l:"Property",w:"1.2fr"},{l:"Data type",w:".7fr"}, ...pickTables.map(t=>({l:t,w:"1.1fr"})), {l:"",w:".7fr"}]}
-            rows={merged.map(c=>({key:c.key, cells:[<input type="checkbox" readOnly checked={!!pickCols[c.key]}/>,
-              slPretty(c.name), ontDT(c.type),
-              ...pickTables.map(t=>c.in[t] ? <span style={{fontFamily:"ui-monospace,monospace"}}>{c.in[t]}</span> : <span style={{color:T.textMuted}}>—</span>),
-              <span>{c.pk && <OntChip c={T.violet}>Key</OntChip>}{c.pii && <OntChip c={T.rose}>PII</OntChip>}</span>]}))}/>
+          <Head>Properties · {draftKeys.length}</Head>
+          {pickTables.map(t=>{ const rows = pickRows(t); const nOn = rows.filter(r=>r.on).length; const a = ontAssetFor(t); return (
+            <div key={t} style={{border:`1px solid ${T.border}`,borderRadius:9,overflow:"hidden",marginBottom:12}}>
+              <div style={{display:"flex",alignItems:"center",gap:8,padding:"8px 12px",background:T.bgElevated,borderBottom:`1px solid ${T.border}`}}>
+                <span style={{fontSize:12,fontWeight:700,color:T.text,fontFamily:"ui-monospace,monospace"}}>{t}</span>
+                {a && <span style={{fontSize:10.5,color:T.textMuted}}>{a.db}</span>}
+                <span style={{flex:1}}/>
+                <span style={{fontSize:11,color:T.textMuted}}>{nOn} of {rows.length} selected</span>
+                <Btn small ghost onClick={()=>setPickAll(t, true)}>Select all</Btn>
+                <Btn small ghost onClick={()=>setPickAll(t, false)}>Clear</Btn>
+                <OntCatalogLink table={t} onAsset={onAsset}/>
+              </div>
+              {rows.length===0 ? <div style={{padding:"10px 12px",fontSize:11.5,color:T.textMuted}}>No columns in the catalog</div> : rows.map((r,i)=>{
+                const own = colKey(r.c.name);
+                const keys = [...new Set([own, ...draftKeys])];
+                const same = r.on ? pickTables.filter(x=>x!==t).flatMap(x=>pickRows(x).filter(y=>y.on && y.key===r.key).map(y=>`${x}.${y.c.name}`)) : [];
+                return (
+                <div key={r.c.name} style={{display:"grid",gridTemplateColumns:"22px 1.1fr .8fr 16px 1.3fr 1.2fr",gap:8,alignItems:"center",padding:"6px 12px",borderBottom:i<rows.length-1?`1px solid ${T.border}`:"none",opacity:r.on?1:.55}}>
+                  <input type="checkbox" checked={r.on} onChange={e=>setPickCol(t, r.c.name, {on:e.target.checked})}/>
+                  <span style={{fontSize:11.5,fontFamily:"ui-monospace,monospace",color:T.text,overflow:"hidden",textOverflow:"ellipsis"}}>{r.c.name}</span>
+                  <span style={{fontSize:10.5,color:T.textMuted}}>{r.c.type}</span>
+                  <span style={{color:T.textMuted,fontSize:11}}>→</span>
+                  <SLSelect value={r.key} onChange={e=>setPickCol(t, r.c.name, {key:e.target.value})}
+                    options={keys.map(k=>({v:k, l:k===own && !keyCol(k) ? propName(r.c.name) : keyName(k)}))}/>
+                  <span style={{display:"flex",alignItems:"center",gap:5,flexWrap:"wrap",fontSize:10.5,color:T.textMuted,minWidth:0}}>
+                    {r.c.pk && <OntChip c={T.violet}>Key</OntChip>}{r.c.pii && <OntChip c={T.rose}>PII</OntChip>}
+                    {same.length>0 && <span title={`Same property as ${same.join(", ")}`} style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>⇄ {same.join(", ")}</span>}
+                  </span>
+                </div>); })}
+            </div>); })}
         </>}
       </>}
 
       {mode==="edit" && <>
         {identity}
         {axioms}
-        <Head right={<div style={{width:300}}><SLSelect value="" onChange={e=>addSource(e.target.value)} placeholder="Add a catalog table"
-          options={opts.filter(x=>!sources.some(m=>tableOfSrc(m)===x.v.slice(2)))}/></div>}>
-          Data sources · {sources.length}</Head>
-        {sources.length===0 && <div style={{fontSize:11.5,color:T.textMuted,marginBottom:6}}>No table yet · the class has no instances until one is added</div>}
-        {sources.map(m=><OntSourceRow key={m.id} m={m} onAsset={onAsset} onRemove={()=>removeSource(m)}/>)}
-
-        <Head right={<>
-          {sources.length>0 && <div style={{width:230}}><SLSelect value="" onChange={e=>addFromColumn(e.target.value)} placeholder="Add from column"
-            options={sources.flatMap(s=>{ const t = tableOfSrc(s); return (SCHEMA[t]||[]).filter(c=>!maps.some(m=>m.kind==="field" && m.target.table===t && m.target.column===c.name))
-              .map(c=>({v:`${t}|${c.name}`, l:`${sources.length>1?t+".":""}${c.name} · ${c.type}`})); })}/></div>}
-          <Btn small icon={Ic.plus(10)} onClick={()=>setD(x=>({...x, props:[...x.props, {id:ONT.uid("p"), name:"", datatype:"string", required:false}]}))}>Add property</Btn></>}>
+        <Head right={<Btn small icon={Ic.plus(10)} onClick={()=>setD(x=>({...x, props:[...x.props, {id:ONT.uid("p"), name:"", datatype:"string", required:false}]}))}>Add property</Btn>}>
           Properties · {d.props.length}</Head>
-        {d.props.length===0 ? <div style={{fontSize:11.5,color:T.textMuted}}>No properties</div> : (()=>{
-          const grid = `1.3fr .9fr .55fr .55fr ${sources.map(()=>"1.2fr").join(" ")} 24px 24px`;
-          return (
-        <div style={{background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:9,overflowX:"auto"}}>
-          <div style={{display:"grid",gridTemplateColumns:grid,gap:8,padding:"7px 12px",background:T.bgElevated,borderBottom:`1px solid ${T.border}`,minWidth:sources.length>1?560+sources.length*150:0}}>
-            {["Property","Data type","Required","Single value", ...sources.map(s=>sources.length>1?tableOfSrc(s):`Column in ${tableOfSrc(s)}`), "", " "].map((h,k)=><span key={k} style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:sources.length>1&&k>=4&&k<4+sources.length?"none":"uppercase",letterSpacing:".04em",fontFamily:sources.length>1&&k>=4&&k<4+sources.length?"ui-monospace,monospace":"inherit",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{h}</span>)}
+        {d.props.length===0 ? <div style={{fontSize:11.5,color:T.textMuted,marginBottom:6}}>No properties</div> :
+        <div style={{background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:9,overflow:"hidden"}}>
+          <div style={{display:"grid",gridTemplateColumns:"1.4fr 1fr .6fr .6fr 24px 24px",gap:8,padding:"7px 12px",background:T.bgElevated,borderBottom:`1px solid ${T.border}`}}>
+            {["Property","Data type","Required","Single value","",""].map((h,k)=><span key={k} style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:".04em"}}>{h}</span>)}
           </div>
           {d.props.map((p,i)=>(
             <React.Fragment key={p.id||i}>
-            <div style={{display:"grid",gridTemplateColumns:grid,gap:8,padding:"6px 12px",alignItems:"center",borderBottom:i<d.props.length-1||propOpen===p.id?`1px solid ${T.border}`:"none",minWidth:sources.length>1?560+sources.length*150:0}}>
+            <div style={{display:"grid",gridTemplateColumns:"1.4fr 1fr .6fr .6fr 24px 24px",gap:8,padding:"6px 12px",alignItems:"center",borderBottom:i<d.props.length-1||propOpen===p.id?`1px solid ${T.border}`:"none"}}>
               <Input2 value={p.name} onChange={e=>setProp(i,{name:e.target.value})} placeholder="Property name"/>
               <SLSelect value={p.datatype||"string"} onChange={e=>setProp(i,{datatype:e.target.value})} options={ontDtOpts()}/>
               <input type="checkbox" checked={!!p.required} onChange={e=>setProp(i,{required:e.target.checked})} style={{justifySelf:"start"}}/>
               <input type="checkbox" title="At most one value" checked={!!p.functional} onChange={e=>setProp(i,{functional:e.target.checked})} style={{justifySelf:"start"}}/>
-              {sources.map(s=>{ const t = tableOfSrc(s); const cols = SCHEMA[t]||[]; const fm = fieldOf(p.id, t); return (
-                <SLSelect key={s.id} value={fm?fm.target.column:""} onChange={e=>setColumn(p.id, s, e.target.value)} placeholder="Not mapped"
-                  options={[{v:"",l:"Not mapped"}, ...cols.map(c=>({v:c.name,l:`${c.name} · ${c.type}`})), ...(fm && !cols.some(c=>c.name===fm.target.column)?[{v:fm.target.column,l:`${fm.target.column} · missing`}]:[])]}/>); })}
               <button onClick={()=>setPropOpen(propOpen===p.id?null:p.id)} title="More fields" style={{background:"transparent",border:"none",color:propOpen===p.id?T.accent:T.textMuted,cursor:"pointer",display:"flex",fontWeight:800}}>⋯</button>
               <button onClick={()=>removeProp(p.id)} title="Remove property" style={{background:"transparent",border:"none",color:T.textMuted,cursor:"pointer",display:"flex"}}>{Ic.x(12)}</button>
             </div>
@@ -46012,12 +46023,30 @@ const OntClassDrawer = ({o, cls, onClose, onToast, onAsset, apply}) => {
               <label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,color:T.textSub}}><input type="checkbox" checked={!!p.deprecated} onChange={e=>setProp(i,{deprecated:e.target.checked})}/> Deprecated</label>
             </div>}
             </React.Fragment>))}
-          {sources.length>1 && <div style={{display:"grid",gridTemplateColumns:grid,gap:8,padding:"7px 12px",background:T.bgElevated,borderTop:`1px solid ${T.border}`,minWidth:560+sources.length*150}}>
-            <span style={{fontSize:11,color:T.textMuted,gridColumn:"1 / span 4"}}>Mapped</span>
-            {sources.map(s=>{ const t = tableOfSrc(s); const n = d.props.filter(p=>fieldOf(p.id, t)).length; return (
-              <span key={s.id} style={{fontSize:11,color:n===d.props.length?T.green:T.amber,fontWeight:600}}>{n} of {d.props.length}</span>); })}
-          </div>}
-        </div>); })()}
+        </div>}
+
+        <Head right={<div style={{width:300}}><SLSelect value="" onChange={e=>addSource(e.target.value)} placeholder="Add a catalog table"
+          options={opts.filter(x=>!sources.some(m=>tableOfSrc(m)===x.v.slice(2)))}/></div>}>
+          Data sources · {sources.length}</Head>
+        {sources.length===0 && <div style={{fontSize:11.5,color:T.textMuted,marginBottom:6}}>No table yet · the class has no instances until one is added</div>}
+        {sources.map(s=>{ const t = tableOfSrc(s); const cols = SCHEMA[t]||[]; const n = d.props.filter(p=>fieldOf(p.id, t)).length;
+          const free = cols.filter(c=>!maps.some(m=>m.kind==="field" && m.target.table===t && m.target.column===c.name)); return (
+          <div key={s.id} style={{border:`1px solid ${T.border}`,borderRadius:9,overflow:"hidden",marginBottom:12}}>
+            <OntSourceRow m={s} onAsset={onAsset} onRemove={()=>removeSource(s)}/>
+            <div style={{display:"flex",alignItems:"center",gap:8,padding:"6px 12px",background:T.bgElevated,borderTop:`1px solid ${T.border}`,borderBottom:`1px solid ${T.border}`}}>
+              <span style={{fontSize:11,fontWeight:600,color:d.props.length&&n===d.props.length?T.green:T.amber}}>{n} of {d.props.length} properties mapped</span>
+              <span style={{flex:1}}/>
+              {free.length>0 && <div style={{width:230}}><SLSelect value="" onChange={e=>addFromColumn(`${t}|${e.target.value}`)} placeholder="Add property from column"
+                options={free.map(c=>({v:c.name, l:`${c.name} · ${c.type}`}))}/></div>}
+            </div>
+            {d.props.length===0 ? <div style={{padding:"10px 12px",fontSize:11.5,color:T.textMuted}}>Add a property first</div> : d.props.map((p,i)=>{ const fm = fieldOf(p.id, t); return (
+              <div key={p.id||i} style={{display:"grid",gridTemplateColumns:"1.2fr 16px 1.4fr",gap:8,alignItems:"center",padding:"6px 12px",borderBottom:i<d.props.length-1?`1px solid ${T.border}`:"none"}}>
+                <span style={{fontSize:12,fontWeight:600,color:p.name?T.text:T.textMuted}}>{p.name||"Unnamed property"}</span>
+                <span style={{color:T.textMuted,fontSize:11}}>←</span>
+                <SLSelect value={fm?fm.target.column:""} onChange={e=>setColumn(p.id, s, e.target.value)} placeholder="Not mapped"
+                  options={[{v:"",l:"Not mapped"}, ...cols.map(c=>({v:c.name,l:`${c.name} · ${c.type}`})), ...(fm && !cols.some(c=>c.name===fm.target.column)?[{v:fm.target.column,l:`${fm.target.column} · missing`}]:[])]}/>
+              </div>); })}
+          </div>); })}
         {(d.sameAs||[]).length>0 && <><Head>Equivalent to</Head>
           {d.sameAs.map(s=>(
             <div key={s.iri} style={{display:"flex",alignItems:"center",gap:8,marginBottom:5,fontSize:11.5}}>
@@ -46207,20 +46236,24 @@ const OntRelDrawer = ({o, rel, onClose, onToast, apply}) => {
   const relOpts = o.rels.filter(r=>r.id!==d.id).map(r=>({v:r.id,l:`${(ontClass(o,r.from)||{}).name} ${r.name} ${(ontClass(o,r.to)||{}).name}`}));
   const [syn, setSyn] = useState(((rel&&rel.synonyms)||[]).join(", "));
   const opts = o.classes.map(c=>({v:c.id,l:c.name}));
-  // The relationship is bound to one catalog field: the column of the source
-  // class's asset that identifies the related entity (ORDERS.BUYER_ID).
-  const cur = ontRelField(o, d.id);
-  const [table, setTable] = useState(cur ? cur.target.table : "");
-  const [column, setColumn] = useState(cur ? (cur.target.column||"") : "");
-  const fromTables = d.from ? MAP.sourcesOf(o, d.from).map(m=>MAP.sourceTable(m, mapCtx())).filter(Boolean) : [];
-  const tableOpts = [...new Set([...fromTables, ...(table && !fromTables.includes(table) ? [table] : [])])];
-  const cols = table ? (SCHEMA[table]||[]) : [];
-  const asset = table ? ASSETS.find(a=>a.name===table) : null;
+  // The relationship is defined between classes; in the data it is linked once per
+  // table of the source class: the column there (ORDERS.BUYER_ID) and the table and
+  // key of the target class it points at (CUSTOMERS.CUSTOMER_ID).
+  const curLinks = MAP.mappingsOf(o).filter(m=>m.kind==="relfield" && m.relId===d.id);
+  const [links, setLinks] = useState(()=>Object.fromEntries(curLinks.map(m=>[m.target.table, {id:m.id, column:m.target.column||"", toTable:m.target.toTable||"", toColumn:m.target.toColumn||""}])));
+  const tablesOf = (cid) => cid ? MAP.sourcesOf(o, cid).map(m=>MAP.sourceTable(m, mapCtx())).filter(Boolean) : [];
+  const keyOf = (cid, t) => { const m = MAP.sourcesOf(o, cid).find(x=>MAP.sourceTable(x, mapCtx())===t);
+    return (m && (m.target.keys||[])[0]) || ((SCHEMA[t]||[]).find(c=>c.pk)||{}).name || ""; };
+  const fromTables = [...new Set([...tablesOf(d.from), ...Object.keys(links).filter(t=>links[t].column)])];
+  const toTables = tablesOf(d.to);
+  const setLink = (t, patch) => setLinks(p=>({...p, [t]:{...(p[t]||{}), ...patch}}));
   const iri = rel && rel.iri ? rel.iri : (o.namespace ? `${o.namespace}${ONT.propSlug(d.name||"…")}` : "Assigned on save");
   const save = () => {
     if(!d.from||!d.to||!d.name.trim()){ onToast&&onToast("Pick both classes and name the relationship","error"); return; }
     const r = {...d, name:d.name.trim().toLowerCase(), synonyms:syn.split(",").map(s=>s.trim()).filter(Boolean), chain:(d.chain||[]).filter(Boolean).length===2?d.chain:[]};
-    const rf = table ? [{id:(cur&&cur.id)||ONT.uid("map"), kind:"relfield", classId:r.from, relId:r.id, target:{table, column:column||""}, status:"approved", by:me, at:new Date().toISOString(), prov:{by:"human"}}] : [];
+    const rf = fromTables.filter(t=>links[t] && links[t].column).map(t=>{ const l = links[t]; const toT = l.toTable || (toTables.length===1 ? toTables[0] : "");
+      return {id:l.id||ONT.uid("map"), kind:"relfield", classId:r.from, relId:r.id,
+        target:{table:t, column:l.column, ...(toT ? {toTable:toT, toColumn:l.toColumn||keyOf(r.to, toT)} : {})}, status:"approved", by:me, at:new Date().toISOString(), prov:{by:"human"}}; });
     ap(x=>({...x, rels: isNew ? [...x.rels, r] : x.rels.map(y=>y.id===r.id?r:y),
       mappings:[...MAP.mappingsOf(x).filter(m=>!(m.kind==="relfield" && m.relId===r.id)), ...rf]}));
     onToast&&onToast("Relationship saved","success"); onClose();
@@ -46231,7 +46264,7 @@ const OntRelDrawer = ({o, rel, onClose, onToast, apply}) => {
       {!isNew && <span style={{flex:1}}><Btn ghost onClick={()=>{ ap(x=>({...x, rels:x.rels.filter(y=>y.id!==d.id), mappings:MAP.mappingsOf(x).filter(m=>!((m.kind==="join"||m.kind==="relfield") && m.relId===d.id))})); onToast&&onToast("Relationship removed","success"); onClose(); }}>Remove</Btn></span>}
       <Btn ghost onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={save}>{isNew?"Add relationship":"Save"}</Btn></>}>
       <div style={{display:"flex",gap:10,alignItems:"flex-end"}}>
-        <div style={{flex:1}}><OntField label="Source class"><SLSelect value={d.from} onChange={e=>{ setD({...d,from:e.target.value}); setTable(""); setColumn(""); }} placeholder="Select a class" options={opts}/></OntField></div>
+        <div style={{flex:1}}><OntField label="Source class"><SLSelect value={d.from} onChange={e=>{ setD({...d,from:e.target.value}); setLinks({}); }} placeholder="Select a class" options={opts}/></OntField></div>
         <div style={{flex:1}}><OntField label="Relationship name"><Input2 value={d.name} onChange={e=>setD({...d,name:e.target.value, inverse:d.inverse||OAI.INVERSES[e.target.value.trim().toLowerCase()]||""})} placeholder="e.g. placed by"/></OntField></div>
         <div style={{flex:1}}><OntField label="Target class"><SLSelect value={d.to} onChange={e=>setD({...d,to:e.target.value})} placeholder="Select a class" options={opts}/></OntField></div>
       </div>
@@ -46256,14 +46289,24 @@ const OntRelDrawer = ({o, rel, onClose, onToast, apply}) => {
             onChange={e=>setD({...d, characteristics:e.target.checked?[...(d.characteristics||[]),k]:(d.characteristics||[]).filter(x=>x!==k)})}/>{l}</label>))}</div>
       </OntField>
       <label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,color:T.textSub,marginBottom:4}}><input type="checkbox" checked={!!d.deprecated} onChange={e=>setD({...d,deprecated:e.target.checked})}/> Deprecated</label>
-      <Head>Catalog binding</Head>
-      <div style={{display:"flex",gap:10}}>
-        <div style={{flex:1}}><OntField label="Catalog asset"><SLSelect value={table} onChange={e=>{ setTable(e.target.value); setColumn(""); }}
-          placeholder={!d.from?"Select the source class first":tableOpts.length?"Select an asset":"The source class has no data source"} options={[{v:"",l:"Not mapped"}, ...tableOpts.map(t=>({v:t,l:t}))]}/></OntField></div>
-        <div style={{flex:1}}><OntField label="Catalog field"><SLSelect value={column} onChange={e=>setColumn(e.target.value)} placeholder={table?"Select a field":"Select an asset first"}
-          options={[{v:"",l:"No field"}, ...cols.map(c=>({v:c.name,l:`${c.name} · ${c.type}`})), ...(column && !cols.some(c=>c.name===column)?[{v:column,l:`${column} · not in catalog`}]:[])]}/></OntField></div>
-      </div>
-      {table && !asset && <div style={{fontSize:11,color:T.rose}}>Asset not in catalog</div>}
+      <Head>Linked in the data · {fromTables.filter(t=>links[t]&&links[t].column).length} of {fromTables.length} table{fromTables.length===1?"":"s"}</Head>
+      {!d.from ? <div style={{fontSize:11.5,color:T.textMuted}}>Select the source class first</div>
+        : !fromTables.length ? <div style={{fontSize:11.5,color:T.textMuted}}>{(ontClass(o,d.from)||{}).name} has no tables yet</div>
+        : <div style={{background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:9,overflow:"hidden"}}>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1.1fr 20px 1fr 1fr",gap:8,padding:"7px 12px",background:T.bgElevated,borderBottom:`1px solid ${T.border}`}}>
+            {[`${(ontClass(o,d.from)||{}).name||"Source"} table`,"Column","",`${(ontClass(o,d.to)||{}).name||"Target"} table`,"Key"].map((h,i)=><span key={i} style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:".04em"}}>{h}</span>)}
+          </div>
+          {fromTables.map((t,i)=>{ const l = links[t]||{}; const cols = SCHEMA[t]||[];
+            const toT = l.toTable || (toTables.length===1 ? toTables[0] : ""); const toCols = toT ? (SCHEMA[toT]||[]) : [];
+            return (
+            <div key={t} style={{display:"grid",gridTemplateColumns:"1fr 1.1fr 20px 1fr 1fr",gap:8,padding:"7px 12px",alignItems:"center",borderBottom:i<fromTables.length-1?`1px solid ${T.border}`:"none"}}>
+              <span style={{fontSize:11.5,fontWeight:600,color:T.text,fontFamily:"ui-monospace,monospace",overflow:"hidden",textOverflow:"ellipsis"}}>{t}</span>
+              <SLSelect value={l.column||""} onChange={e=>setLink(t,{column:e.target.value})} options={[{v:"",l:"Not linked"}, ...cols.map(c=>({v:c.name,l:`${c.name} · ${c.type}`})), ...(l.column && !cols.some(c=>c.name===l.column)?[{v:l.column,l:`${l.column} · not in catalog`}]:[])]}/>
+              <span style={{color:T.textMuted,textAlign:"center"}}>→</span>
+              <SLSelect value={toT} onChange={e=>setLink(t,{toTable:e.target.value, toColumn:""})} placeholder={d.to?(toTables.length?"Select a table":"No tables"):"Select the target class"} options={toTables.map(x=>({v:x,l:x}))}/>
+              <SLSelect value={l.toColumn || (toT ? keyOf(d.to, toT) : "")} onChange={e=>setLink(t,{toColumn:e.target.value})} placeholder="—" options={toCols.map(c=>({v:c.name,l:c.name}))}/>
+            </div>); })}
+        </div>}
     </OntDrawerShell>
   );
 };
@@ -48635,9 +48678,12 @@ const OntologyView = ({onToast, onNav, onAsset}) => {
             <span style={{flex:1}}/><Btn variant="primary" icon={Ic.plus(10)} onClick={()=>setRelEdit("new")} disabled={o.classes.length<2}>Add relationship</Btn></div>
           {relView==="diagram" && <OntRelCanvas o={o} selected={selClass} onSelect={setSelClass} onEditClass={c=>setClassEdit(c)} onAsset={onAsset}/>}
           {relView==="list" && <OntTable empty={listQ?"No relationships match":"No relationships yet"} onRow={r=>setRelEdit(r.r)}
-            cols={[{l:"Source class"},{l:"Relationship"},{l:"Target class"},{l:"Cardinality"},{l:"Catalog field",w:"1.3fr"}]}
+            cols={[{l:"Source class"},{l:"Relationship"},{l:"Target class"},{l:"Cardinality"},{l:"Linked in the data",w:"1.6fr"}]}
             rows={o.rels.filter(r=>!listQ || `${nm(r.from)} ${r.name} ${nm(r.to)} ${r.inverse||""}`.toLowerCase().includes(listQ.toLowerCase())).map(r=>({key:r.id, r, cells:[nm(r.from), <span style={{fontWeight:600,color:T.text}}>{r.name}</span>, nm(r.to), ONT.CARDINALITY[r.cardinality]||<span style={{color:T.amber}}>Not set</span>,
-              (()=>{ const m = ontRelField(o, r.id); return m && m.target.column ? <OntMono>{m.target.table}.{m.target.column}</OntMono> : m ? <span style={{color:T.rose}}>{m.target.table} · no field</span> : <span style={{color:T.amber}}>Not mapped</span>; })()]}))}/>}
+              (()=>{ const ls = MAP.mappingsOf(o).filter(x=>x.kind==="relfield" && x.relId===r.id && x.target.column); const n = MAP.sourcesOf(o, r.from).length;
+                if(!ls.length) return <span style={{color:T.amber}}>Not linked</span>;
+                return <span style={{display:"flex",flexDirection:"column",gap:2}}>{ls.map(x=><OntMono key={x.id}>{x.target.table}.{x.target.column}{x.target.toTable?` → ${x.target.toTable}.${x.target.toColumn||""}`:""}</OntMono>)}
+                  {n>1 && <span style={{fontSize:10.5,color:ls.length>=n?T.green:T.amber}}>{Math.min(ls.length,n)} of {n} tables</span>}</span>; })()]}))}/>}
         </>}
         {tab==="ai" && <OntAiTab o={o} onToast={onToast} onOpenClass={(id)=>setClassEdit(ontClass(o,id))}/>}
         {tab==="validation" && <OntValidationTab o={o} me={me} onToast={onToast} onRule={k=>setConEdit(k)} onOpenMapping={(r)=>{ const rr = o.rels.find(x=>ontNodeLabel(o, r.focusNode).endsWith(`${nm(x.from)} ${x.name}`) || x.iri===r.focusNode); if(rr) setRelEdit(rr); }}/>}

@@ -199,7 +199,9 @@ export function buildMetadataGraph(input, opts = {}) {
     (o.classes || []).forEach((c) => { if (c.parent) edge(nid.class(o.id, c.id), nid.class(o.id, c.parent), "is_a"); });
     // A relationship names the columns or the join that back it in the data.
     const backing = (r) => { const ms = (o.mappings || []).filter((m) => m.relId === r.id);
-      const rf = ms.find((m) => m.kind === "relfield" && m.target.table && m.target.column); if (rf) return `${rf.target.table}.${rf.target.column}`;
+      // one link per table of the source class
+      const rfs = ms.filter((m) => m.kind === "relfield" && m.target.table && m.target.column);
+      if (rfs.length) return rfs.map((m) => `${m.target.table}.${m.target.column}${m.target.toTable ? ` → ${m.target.toTable}.${m.target.toColumn || ""}` : ""}`).join(", ");
       const jm = ms.find((m) => m.kind === "join"); const j = jm && (sl.rels || []).find((x) => x.id === jm.target.joinId);
       return j ? `${entTable.get(j.from) || "?"}.${(j.fromKeys || [j.fromKey]).join("+")} = ${entTable.get(j.to) || "?"}.${(j.toKeys || [j.toKey]).join("+")}` : ""; };
     (o.rels || []).forEach((r) => { const b = backing(r); edge(nid.class(o.id, r.from), nid.class(o.id, r.to), "relates", { label: b ? `${r.name} · ${b}` : r.name }); });

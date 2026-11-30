@@ -94,7 +94,8 @@ const mapper = (by, at) => {
   return {
     table: (pre, classId, table, keys) => ({ id: `${pre}_m${++n}`, kind: "table", classId, target: { table, keys }, status: "approved", by, at }),
     field: (pre, classId, propId, table, column) => ({ id: `${pre}_m${++n}`, kind: "field", classId, propId, target: { table, column }, status: "approved", by, at }),
-    rel: (pre, classId, relId, table, column) => ({ id: `${pre}_m${++n}`, kind: "relfield", classId, relId, target: { table, column }, status: "approved", by, at }),
+    rel: (pre, classId, relId, table, column, toTable, toColumn) => ({ id: `${pre}_m${++n}`, kind: "relfield", classId, relId,
+      target: { table, column, ...(toTable ? { toTable, toColumn } : {}) }, status: "approved", by, at }),
   };
 };
 const p = (id, name, datatype, desc, extra = {}) => ({ id, name, datatype, required: false, desc, ...extra });
@@ -143,7 +144,7 @@ function orderToCash() {
       M.table("o2c", ORD, "ORDERS", ["ORDER_ID"]), M.table("o2c", CUST, "CUSTOMERS", ["CUSTOMER_ID"]), M.table("o2c", PARTY, "CUSTOMERS", ["CUSTOMER_ID"]),
       M.field("o2c", ORD, "o2c_p_oid", "ORDERS", "ORDER_ID"), M.field("o2c", ORD, "o2c_p_odate", "ORDERS", "ORDER_DATE"), M.field("o2c", ORD, "o2c_p_oamt", "ORDERS", "AMOUNT"),
       M.field("o2c", CUST, "o2c_p_cid", "CUSTOMERS", "CUSTOMER_ID"), M.field("o2c", CUST, "o2c_p_cname", "CUSTOMERS", "NAME"), M.field("o2c", CUST, "o2c_p_cemail", "CUSTOMERS", "EMAIL"),
-      M.rel("o2c", ORD, "o2c_r_placed", "ORDERS", "BUYER_ID"), M.rel("o2c", ORD, "o2c_r_billed", "ORDERS", "BILL_TO_ID"),
+      M.rel("o2c", ORD, "o2c_r_placed", "ORDERS", "BUYER_ID", "CUSTOMERS", "CUSTOMER_ID"), M.rel("o2c", ORD, "o2c_r_billed", "ORDERS", "BILL_TO_ID", "CUSTOMERS", "CUSTOMER_ID"),
       M.rel("o2c", ORD, "o2c_r_status", "ORDERS", "STATUS"), M.rel("o2c", ORD, "o2c_r_channel", "ORDERS", "CHANNEL")],
     tests: [
       { id: "o2c_t_buyer", question: "Which field identifies the buyer?", relId: "o2c_r_placed", expect: "ORDERS.BUYER_ID", approvedBy: "maya.chen" },
@@ -176,7 +177,9 @@ function orderToCash() {
       M.field("o2c", CUST, "o2c_p_cemail", "CRM_ACCOUNTS", "PRIMARY_EMAIL"),
       // Orders also come from the warehouse table the semantic models are built on.
       M.table("o2c", ORD, "orders", ["order_id"]),
-      M.field("o2c", ORD, "o2c_p_oid", "orders", "order_id"), M.field("o2c", ORD, "o2c_p_oamt", "orders", "amount")],
+      M.field("o2c", ORD, "o2c_p_oid", "orders", "order_id"), M.field("o2c", ORD, "o2c_p_oamt", "orders", "amount"),
+      // The relationship is defined once between the classes and linked in each table of Order.
+      M.rel("o2c", ORD, "o2c_r_placed", "orders", "customer_id", "CRM_ACCOUNTS", "ACCOUNT_ID")],
     tests: [...r1.tests,
       { id: "o2c_t_inv", question: "Which field links an invoice to its order?", relId: "o2c_r_invfor", expect: "INVOICES.ORDER_ID", approvedBy: "maya.chen" }],
   });
