@@ -1908,7 +1908,61 @@ const AGENT_META = {
       {asset:"customers", configured:true, observed:null, via:"snowflake.run_sql"},
       {asset:"orders",    configured:true, observed:null, via:"snowflake.run_sql"},
     ]},
+  "Claims Review Agent":{platform:"Custom · LangGraph", model:"Claude Sonnet 5.5", identity:"Service principal · svc-claims",
+    gateway:AI_NATIVE_GW, firstSeen:"—", lastActive:"No gateway activity observed",
+    purpose:{text:"Insurance claim review", personalData:true},
+    tools:[], uses:[]},
 };
+
+// ── Agent inventory: deployments, discovery candidates, unattributed activity ──
+// An agent is the governed logical application. A deployment runs it in one environment.
+// A workload binding ties one verified principal to one deployment; only a verified
+// binding attributes gateway traffic to an agent. Nothing is inferred from call patterns.
+const AGENT_BINDING = {
+  verified:{l:"Verified", c:"#16a34a"},
+  pending: {l:"Pending",  c:"#d97706"},
+  conflict:{l:"Conflict", c:"#e11d48"},
+  revoked: {l:"Revoked",  c:"#64748b"},
+  external:{l:"Third-party gateway", c:"#64748b"},
+};
+const AGENT_DEPLOYMENTS = {
+  "Sales Insights Agent":[
+    {id:"sales-insights-prod", env:"Production",  region:"us-east-1", version:"2.3.0",     principal:"wl-sales-prod", binding:"verified", ref:"bind-07-v2", since:"2026-08-04", last:"12 min ago"},
+    {id:"sales-insights-dev",  env:"Development", region:"us-east-1", version:"2.4.0-rc1", principal:"wl-sales-dev",  binding:"verified", ref:"bind-08-v1", since:"2026-10-12", last:"2d ago"}],
+  "HR Helpdesk Agent":[
+    {id:"hr-helpdesk-prod", env:"Production", region:"eu-west-1", version:"1.6.2", principal:"svc-hr-helpdesk", binding:"verified", ref:"bind-11-v1", since:"2026-09-22", last:"4 min ago"}],
+  "Contract Review Agent":[
+    {id:"contract-review-prod", env:"Production", region:"us-west-2", version:"3.0.1", principal:"—", binding:"external", ref:"—", since:"2026-10-01", last:"2h ago"}],
+  "Churn Model Assistant":[
+    {id:"churn-assist-prod", env:"Production", region:"us-east-1", version:"0.9.4", principal:"—", binding:"external", ref:"—", since:"2026-07-15", last:"35 min ago"}],
+  "Finance Close Agent":[
+    {id:"fin-close-prod",    env:"Production", region:"us-east-1", version:"1.2.0", principal:"svc-fin-close",     binding:"verified", ref:"bind-15-v2", since:"2026-10-28", last:"6h ago"},
+    {id:"fin-close-staging", env:"Staging",    region:"us-east-1", version:"1.2.0", principal:"svc-fin-close-stg", binding:"revoked",  ref:"bind-14-v1", since:"2026-10-20", last:"2026-11-02",
+     note:"Identity rotated 2026-11-03. Later traffic is not attributed."}],
+  "Support Triage Agent":[
+    {id:"support-triage-prod", env:"Production", region:"us-east-1", version:"0.3.0", principal:"wl-support-prod", binding:"pending", ref:"bind-21-v1", since:"2026-11-20", last:"20 min ago"}],
+  "Claims Review Agent":[
+    {id:"claims-dev",  env:"Development", region:"us-east-1", version:"0.8.0", principal:"wl-claims-dev",  binding:"verified", ref:"bind-19-v3", since:"2026-11-28", last:null},
+    {id:"claims-prod", env:"Production",  region:"us-east-1", version:"0.8.0", principal:"wl-claims-prod", binding:"pending",  ref:"bind-20-v1", since:"2026-11-29", last:null}],
+};
+// Authenticated workloads with no binding that declare an agent identity. Stewards link,
+// create, dismiss or reopen them; they are never counted as confirmed agents.
+const AGENT_CANDIDATES_SEED = [
+  {id:"cand-01", declared:"claims-review", principal:"wl-claims-uat", env:"UAT", gateway:AI_NATIVE_GW, first:"2026-11-29 14:02", last:"18 min ago", calls:64,
+   reason:"Unbound workload declares an agent identifier", proposed:"Claims Review Agent", status:"new"},
+  {id:"cand-02", declared:"pricing-copilot · pricing-bot", principal:"svc-shared-analytics", env:"Production", gateway:AI_NATIVE_GW, first:"2026-11-27 09:40", last:"1h ago", calls:311,
+   reason:"Shared identity declares two different agent names", proposed:null, status:"conflict"},
+  {id:"cand-03", declared:"inventory-forecaster", principal:"wl-inv-fcst", env:"Production", gateway:"agentgateway-prod", first:"2026-11-25 07:15", last:"3h ago", calls:1208,
+   reason:"Unbound workload declares an agent identifier", proposed:null, status:"new"},
+  {id:"cand-04", declared:"hr-helpdesk", principal:"wl-hr-sandbox", env:"Sandbox", gateway:AI_NATIVE_GW, first:"2026-11-10 11:20", last:"2026-11-12", calls:9,
+   reason:"Unbound workload declares an agent identifier", proposed:"HR Helpdesk Agent", status:"dismissed", decision:{by:"james.oh", at:"2026-11-13", why:"Developer sandbox, not a deployment"}},
+];
+// Gateway traffic from authenticated callers with no agent mapping. Reported, never an agent.
+const AGENT_UNATTRIBUTED = [
+  {principal:"svc-etl-scripts", route:"llm-openai-chat", protocol:"Model", calls:2140, last:"9 min ago"},
+  {principal:"svc-shared-analytics", route:"snowflake-mcp", protocol:"MCP", calls:311, last:"1h ago"},
+];
+const agentDeployments = n => AGENT_DEPLOYMENTS[n] || [];
 
 // ── Native gateway: runtime rules, decisions, quarantine ──
 // A runtime rule either comes from a policy in the Policies section (so one policy
@@ -1980,6 +2034,8 @@ const AI_ASSETS = (()=>{
       description:"Reconciles transactions against orders during month-end close."},
     "Support Triage Agent": {domain:"Commerce", owner:"alex.wu",   steward:"alex.wu",   cert:"Draft",
       description:"Looks up a customer's recent orders to route support tickets."},
+    "Claims Review Agent":  {domain:"Finance",  owner:"sarah.kim", steward:"alex.wu",   cert:"In Review",
+      description:"Reviews incoming insurance claims against policy terms. Registered; not yet sending traffic."},
   };
   Object.entries(AG).forEach(([n,x])=>out.push(base(n,"AI Agent",AGENT_META[n].gateway,{domain:x.domain, owner:x.owner, owners:x.owner?[x.owner]:[],
     steward:x.steward, stewards:[x.steward], cert:x.cert, db:`${AGENT_META[n].gateway} · ${AGENT_META[n].platform}`,
@@ -7391,6 +7447,7 @@ const GROUPS = [
   {section:"Catalog",items:[
     {key:"catalog",        icon:"catalog",       label:"Catalog"},
     {key:"quality",        icon:"quality",       label:"Data Quality"},
+    {key:"agents",         icon:"bot",           label:"Agents"},
   ]},
   {section:"Governance",items:[
     {key:"policymanager",  icon:"policies",      label:"Policies"},
@@ -7414,7 +7471,7 @@ const GROUPS = [
 const Sidebar = ({active, onNav, exp, setExp, onHelp}) => {
   const {roleCfg} = useRole();
   const inboxBadgeCount = INBOX_DATA.filter(i=>!i.readAt).length;
-  const allowedNav = roleCfg?.nav || ["home","search","stewardship","catalog","quality","policymanager","policymanager2","policymanager3","certifications","glossary","domains","dataproducts","knowledgelayer","semanticlayer","ontologies","knowledgegraphs","context","settings","tags"];
+  const allowedNav = roleCfg?.nav || ["home","search","stewardship","catalog","agents","quality","policymanager","policymanager2","policymanager3","certifications","glossary","domains","dataproducts","knowledgelayer","semanticlayer","ontologies","knowledgegraphs","context","settings","tags"];
   return (
     <div style={{position:"fixed",top:0,left:0,height:"100vh",width:exp?EXPANDED_W:COLLAPSED_W,background:T.bgSurface,borderRight:`1px solid ${T.border}`,display:"flex",flexDirection:"column",zIndex:100,transition:"width .2s ease",overflow:"hidden"}}>
       {/* Logo */}
@@ -31169,6 +31226,193 @@ const AiRoutesPanel = ({asset,onAsset})=>{
   );
 };
 
+// An agent's deployments: where it runs and which verified identity it uses there.
+const AgentBindingPill = ({b})=>{ const m = AGENT_BINDING[b]||AGENT_BINDING.pending;
+  return <span style={{fontSize:10.5,fontWeight:700,color:m.c,background:`${m.c}12`,border:`1px solid ${m.c}40`,borderRadius:4,padding:"1px 7px",whiteSpace:"nowrap"}}>{m.l}</span>; };
+const AiDeploymentsPanel = ({asset})=>{
+  const rows = agentDeployments(asset.name);
+  return (
+    <AiTable cols={["Deployment","Environment","Region","Version","Workload identity","Binding","Bound since","Last observed"]} empty={rows.length?null:"No deployments registered"}>
+      {rows.map(d=>(
+        <tr key={d.id} style={aiTr}>
+          <td style={akgTd}><span style={akgMono}>{d.id}</span>{d.note&&<div style={{fontSize:11,color:T.textMuted,marginTop:2}}>{d.note}</div>}</td>
+          <td style={akgTd}>{d.env}</td><td style={akgTd}>{d.region}</td><td style={akgTd}>{d.version}</td>
+          <td style={akgTd}><span style={akgMono}>{d.principal}</span></td>
+          <td style={akgTd}><AgentBindingPill b={d.binding}/>{d.ref!=="—"&&<div style={{fontSize:11,color:T.textMuted,marginTop:2}}>{d.ref}</div>}</td>
+          <td style={akgTd}>{d.since}</td>
+          <td style={akgTd}>{d.last||<span style={{color:T.textMuted}}>No gateway activity observed</span>}</td>
+        </tr>))}
+    </AiTable>
+  );
+};
+
+// ── Agents section ──
+// Every AI agent, MCP server, tool and gateway lives here rather than in the Catalog.
+// One row per logical agent; discovery candidates are counted separately and never
+// added to the confirmed total.
+const CAND_STATUS = {
+  new:      {l:"New",       c:"#2563eb"},
+  conflict: {l:"Conflict",  c:"#e11d48"},
+  linked:   {l:"Linked",    c:"#16a34a"},
+  created:  {l:"Created",   c:"#16a34a"},
+  dismissed:{l:"Dismissed", c:"#64748b"},
+};
+const AgentStatusPill = ({s})=>{ const c = {Approved:"#16a34a","In Review":"#d97706",Draft:"#6b7280",Rejected:"#e11d48",Deprecated:"#7c3aed"}[s]||"#6b7280";
+  return <span style={{fontSize:10.5,fontWeight:700,color:c,background:`${c}12`,border:`1px solid ${c}40`,borderRadius:4,padding:"1px 7px",whiteSpace:"nowrap"}}>{s}</span>; };
+const AgentsView = ({onAsset, onToast})=>{
+  const gw = useAigw();
+  const [tab, setTab] = useState("agents");
+  const [q, setQ] = useState("");
+  const [fOwner, setFOwner] = useState("");
+  const [fDomain, setFDomain] = useState("");
+  const [fLife, setFLife] = useState("");
+  const [fEnv, setFEnv] = useState("");
+  const [cands, setCands] = useState(AGENT_CANDIDATES_SEED);
+  const [linkSel, setLinkSel] = useState({});
+  const agents = ASSETS.filter(a=>a.type==="AI Agent");
+  const calls7 = n => (AGENT_META[n]||{uses:[]}).uses.reduce((s,u)=>s+(u.observed?u.observed.calls:0),0);
+  const envsOf = n => [...new Set(agentDeployments(n).map(d=>d.env))];
+  const uniq = xs => [...new Set(xs.filter(Boolean))].sort();
+  const owners = uniq(agents.flatMap(a=>a.owners||[]));
+  const domains = uniq(agents.map(a=>a.domain));
+  const lifes = uniq(agents.map(a=>a.cert));
+  const envs = uniq(agents.flatMap(a=>envsOf(a.name)));
+  const ql = q.toLowerCase();
+  const rows = agents.filter(a=>{
+    const m = AGENT_META[a.name]||{};
+    const mq = !q || [a.name, a.description, a.domain, m.platform, m.model, ...(a.owners||[])].some(x=>(x||"").toLowerCase().includes(ql));
+    return mq && (!fOwner || (fOwner==="__none" ? !(a.owners||[]).length : (a.owners||[]).includes(fOwner)))
+      && (!fDomain || a.domain===fDomain) && (!fLife || a.cert===fLife) && (!fEnv || envsOf(a.name).includes(fEnv));
+  }).sort((a,b)=>a.name.localeCompare(b.name));
+  const deployCount = agents.reduce((s,a)=>s+agentDeployments(a.name).length,0);
+  const verifiedCount = agents.reduce((s,a)=>s+agentDeployments(a.name).filter(d=>d.binding==="verified").length,0);
+  const openCands = cands.filter(c=>c.status==="new"||c.status==="conflict");
+  const unattr = AGENT_UNATTRIBUTED.reduce((s,u)=>s+u.calls,0);
+  const servers = ASSETS.filter(a=>a.type==="MCP Server");
+  const tools = ASSETS.filter(a=>a.type==="MCP Tool");
+  const gateways = ASSETS.filter(a=>a.type==="AI Gateway");
+  const setCand = (id, patch, msg) => { setCands(cs=>cs.map(c=>c.id===id?{...c,...patch}:c)); onToast&&onToast(msg,"success"); };
+  const today = "2026-11-30";
+  const fieldW = {width:170, flexShrink:0};
+  return (
+    <div className="fadeUp" style={{height:"100%",display:"flex",flexDirection:"column"}}>
+      <Topbar breadcrumb={[{label:"Agents"}]}/>
+      <div style={{flex:1,overflowY:"auto",padding:28}}>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:12,marginBottom:20}}>
+          <Metric label="Agents" value={String(agents.length)} sub={`${agents.filter(a=>a.cert==="Approved").length} approved`}/>
+          <Metric label="Deployments" value={String(deployCount)} sub={`${verifiedCount} verified bindings`}/>
+          <Metric label="Candidates to review" value={String(openCands.length)} sub="Not counted as agents" color={openCands.length?T.amber:null}/>
+          <Metric label="Unattributed calls · 7 days" value={unattr.toLocaleString()} sub={`${AGENT_UNATTRIBUTED.length} workloads`}/>
+        </div>
+        <Tabs2 active={tab} onChange={setTab} tabs={[
+          {key:"agents",label:`Agents (${agents.length})`},
+          {key:"discovery",label:`Discovery (${openCands.length})`},
+          {key:"servers",label:`MCP Servers (${servers.length})`},
+          {key:"tools",label:`MCP Tools (${tools.length})`},
+          {key:"gateways",label:`Gateways (${gateways.length})`},
+        ]}/>
+
+        {tab==="agents"&&<div style={{display:"flex",flexDirection:"column",gap:12}}>
+          <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+            <div style={{flex:1,minWidth:220}}><Input2 placeholder="Search agents" value={q} onChange={e=>setQ(e.target.value)} icon={Ic.search(12)}/></div>
+            <div style={fieldW}><SLSelect value={fOwner} onChange={e=>setFOwner(e.target.value)} placeholder="All owners" options={[...owners.map(o=>({v:o,l:o})),{v:"__none",l:"Unowned"}]}/></div>
+            <div style={fieldW}><SLSelect value={fDomain} onChange={e=>setFDomain(e.target.value)} placeholder="All domains" options={domains}/></div>
+            <div style={fieldW}><SLSelect value={fLife} onChange={e=>setFLife(e.target.value)} placeholder="All statuses" options={lifes}/></div>
+            <div style={fieldW}><SLSelect value={fEnv} onChange={e=>setFEnv(e.target.value)} placeholder="All environments" options={envs}/></div>
+          </div>
+          <AiTable cols={["Agent","Owner","Domain","Platform","Status","Environments","Gateway","Calls · 7 days","Last observed"]} empty={rows.length?null:"No agents match"}>
+            {rows.map(a=>{ const m = AGENT_META[a.name]||{}; const adm = aiAdmission(a.name); const ds = agentDeployments(a.name); return (
+              <tr key={a.id} style={{...aiTr,cursor:"pointer"}} className="row-hover" onClick={()=>onAsset(a)}>
+                <td style={akgTd}><div style={{display:"flex",alignItems:"center",gap:8}}>
+                  <span style={{color:T.textMuted,display:"flex"}}>{Ic.bot(14)}</span>
+                  <div><div style={{color:T.text,fontWeight:600,fontSize:12.5}}>{a.name}</div>
+                    <div style={{fontSize:11,color:T.textMuted,maxWidth:300,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{a.description}</div></div></div></td>
+                <td style={akgTd}>{(a.owners||[]).length?a.owners.join(", "):<span style={{color:T.amber,fontWeight:600}}>Unowned</span>}</td>
+                <td style={akgTd}>{a.domain}</td>
+                <td style={akgTd}>{m.platform}<div style={{fontSize:11,color:T.textMuted}}>{m.model}</div></td>
+                <td style={akgTd}><AgentStatusPill s={a.cert}/>{adm&&!adm.ok&&<div style={{fontSize:11,color:T.rose,marginTop:3}}>Blocked at gateway</div>}</td>
+                <td style={akgTd}>{ds.length?ds.map(d=>d.env).join(", "):"—"}</td>
+                <td style={akgTd}><span style={{display:"inline-flex",gap:6,alignItems:"center"}}><span style={akgMono}>{m.gateway}</span>{aiIsNative(m.gateway)&&<AiNativePill/>}</span></td>
+                <td style={akgTd}>{aiCalls(calls7(a.name))}</td>
+                <td style={akgTd}>{ds.some(d=>d.last) ? m.lastActive : <span style={{color:T.textMuted}}>No gateway activity observed</span>}</td>
+              </tr>); })}
+          </AiTable>
+        </div>}
+
+        {tab==="discovery"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
+          <SH title="Candidates" sub="Authenticated workloads with no binding that declare an agent identity"/>
+          <AiTable cols={["Declared identity","Workload identity","Environment","Gateway","First · last seen","Calls","Reason","Status",""]} empty={cands.length?null:"No candidates"}>
+            {cands.map(c=>{ const st = CAND_STATUS[c.status]; const open = c.status==="new"||c.status==="conflict"; const pick = linkSel[c.id] ?? c.proposed ?? ""; return (
+              <tr key={c.id} style={aiTr}>
+                <td style={akgTd}><span style={akgMono}>{c.declared}</span></td>
+                <td style={akgTd}><span style={akgMono}>{c.principal}</span></td>
+                <td style={akgTd}>{c.env}</td>
+                <td style={akgTd}><span style={akgMono}>{c.gateway}</span></td>
+                <td style={{...akgTd,whiteSpace:"nowrap"}}>{c.first}<div style={{fontSize:11,color:T.textMuted}}>{c.last}</div></td>
+                <td style={akgTd}>{aiCalls(c.calls)}</td>
+                <td style={{...akgTd,minWidth:220}}>{c.reason}{c.proposed&&open&&<div style={{fontSize:11,color:T.textMuted,marginTop:2}}>Proposed match · {c.proposed}</div>}
+                  {c.decision&&<div style={{fontSize:11,color:T.textMuted,marginTop:2}}>{st.l} by {c.decision.by} · {c.decision.at}{c.decision.why?` · ${c.decision.why}`:""}{c.status==="linked"?` · ${c.proposed}`:""}</div>}</td>
+                <td style={akgTd}><span style={{fontSize:10.5,fontWeight:700,color:st.c,background:`${st.c}12`,border:`1px solid ${st.c}40`,borderRadius:4,padding:"1px 7px",whiteSpace:"nowrap"}}>{st.l}</span></td>
+                <td style={{...akgTd,minWidth:250}}>{open
+                  ? <div style={{display:"flex",flexDirection:"column",gap:6}}>
+                      <SLSelect value={pick} onChange={e=>setLinkSel(s=>({...s,[c.id]:e.target.value}))} placeholder="Link to agent…" options={agents.map(a=>a.name)}/>
+                      <div style={{display:"flex",gap:6}}>
+                        <Btn small variant="primary" disabled={!pick} onClick={()=>setCand(c.id,{status:"linked",proposed:pick,decision:{by:"you",at:today}},`${c.principal} linked to ${pick}`)}>Link</Btn>
+                        <Btn small onClick={()=>setCand(c.id,{status:"created",decision:{by:"you",at:today}},`Agent created from ${c.declared}`)}>Create agent</Btn>
+                        <Btn small ghost onClick={()=>setCand(c.id,{status:"dismissed",decision:{by:"you",at:today}},`${c.declared} dismissed`)}>Dismiss</Btn>
+                      </div>
+                    </div>
+                  : <Btn small ghost onClick={()=>setCand(c.id,{status:"new",decision:null},`${c.declared} reopened`)}>Reopen</Btn>}</td>
+              </tr>); })}
+          </AiTable>
+          <SH title="Unattributed activity" sub="Authenticated callers with no agent mapping · never counted as agents"/>
+          <AiTable cols={["Workload identity","Route","Protocol","Calls · 7 days","Last seen"]}>
+            {AGENT_UNATTRIBUTED.map(u=>(
+              <tr key={u.principal+u.route} style={aiTr}>
+                <td style={akgTd}><span style={akgMono}>{u.principal}</span></td>
+                <td style={akgTd}><span style={akgMono}>{u.route}</span></td>
+                <td style={akgTd}>{u.protocol}</td><td style={akgTd}>{aiCalls(u.calls)}</td><td style={akgTd}>{u.last}</td>
+              </tr>))}
+          </AiTable>
+        </div>}
+
+        {tab==="servers"&&<AiTable cols={["MCP server","Connection","Transport","Gateway","Tools","Owner"]}>
+          {servers.map(a=>{ const m = MCP_SERVER_META[a.name]||{tools:[]}; return (
+            <tr key={a.id} style={aiTr}>
+              <td style={akgTd}><AiLink name={a.name} ai onAsset={onAsset}/></td>
+              <td style={akgTd}>{m.conn}</td><td style={akgTd}>{m.transport}</td>
+              <td style={akgTd}><span style={akgMono}>{m.gateway}</span></td>
+              <td style={akgTd}>{m.tools.length}</td><td style={akgTd}>{a.owner}</td>
+            </tr>); })}
+        </AiTable>}
+
+        {tab==="tools"&&<AiTable cols={["Tool","MCP server","Kind","Scope","Agents","Status"]}>
+          {tools.map(a=>{ const m = MCP_TOOL_META[a.name]||{}; const ags = aiAgentsOfTool(a.name); return (
+            <tr key={a.id} style={aiTr}>
+              <td style={akgTd}><AiLink name={a.name} ai onAsset={onAsset}/></td>
+              <td style={akgTd}><AiLink name={m.server} ai onAsset={onAsset}/></td>
+              <td style={akgTd}>{m.kind}</td><td style={akgTd}>{m.scope}</td>
+              <td style={akgTd}>{ags.length?ags.map((g,i)=><span key={g}>{i>0&&", "}<AiLink name={g} ai onAsset={onAsset}/></span>):"—"}</td>
+              <td style={akgTd}>{gw.quarantined[a.name]?<span style={{color:T.rose,fontWeight:600}}>Quarantined</span>:"Active"}</td>
+            </tr>); })}
+        </AiTable>}
+
+        {tab==="gateways"&&<AiTable cols={["Gateway","Vendor","Environment","Endpoint","Agents","MCP servers","Synced"]}>
+          {gateways.map(a=>{ const m = AI_GATEWAY_META[a.name]||{}; return (
+            <tr key={a.id} style={aiTr}>
+              <td style={akgTd}><span style={{display:"inline-flex",gap:6,alignItems:"center"}}><AiLink name={a.name} ai onAsset={onAsset}/>{m.native&&<AiNativePill/>}</span></td>
+              <td style={akgTd}>{m.vendor}</td><td style={akgTd}>{m.env}</td>
+              <td style={akgTd}><span style={akgMono}>{m.endpoint}</span></td>
+              <td style={akgTd}>{Object.keys(AGENT_META).filter(x=>AGENT_META[x].gateway===a.name).length}</td>
+              <td style={akgTd}>{Object.keys(MCP_SERVER_META).filter(x=>MCP_SERVER_META[x].gateway===a.name).length}</td>
+              <td style={akgTd}>{m.synced}</td>
+            </tr>); })}
+        </AiTable>}
+      </div>
+    </div>
+  );
+};
+
 // On a policy in the Policies section: the runtime rules the native gateway enforces
 // from it, so one policy visibly governs both the data and the agents that use it.
 const AiGwPolicyCard = ({pid})=>{
@@ -31728,6 +31972,7 @@ const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}
   const tabs0 = isAI
     ? [
         {key:"overview",label:"Overview"},
+        ...(asset.type==="AI Agent"?[{key:"aideploy",label:"Deployments"}]:[]),
         ...(asset.type==="AI Agent"||asset.type==="MCP Server"?[{key:"aitools",label:"Tools"}]:[]),
         ...(asset.type==="AI Agent"||asset.type==="MCP Tool"?[{key:"aidata",label:"Data Used"},{key:"lineage",label:"Lineage"}]:[]),
         ...(asset.type==="AI Agent"&&aiIsNative((AGENT_META[asset.name]||{}).gateway)?[{key:"aidecisions",label:"Decisions"}]:[]),
@@ -31849,7 +32094,7 @@ const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}
   );
 
   return <div className="fadeUp" style={{height:"100%",display:"flex",flexDirection:"column"}}>
-    <Topbar breadcrumb={[{label:"Catalog",onClick:onBack},{label:asset.name}]}/>
+    <Topbar breadcrumb={[{label:isAI?"Agents":"Catalog",onClick:onBack},{label:asset.name}]}/>
 
     {/* ── Asset header ── */}
     <div style={{background:T.bgSurface,borderBottom:`1px solid ${T.border}`,flexShrink:0,padding:"16px 28px 0"}}>
@@ -31925,6 +32170,7 @@ const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}
         {tab==="dbt"       && dbtOnTable && <DbtOnTablePanel asset={data} onAsset={onAsset}/>}
         {tab==="glue"      && glueOnTable && <GlueOnTablePanel asset={data}/>}
         {tab==="bigid"     && bigidOnAsset && <BigIdOnAssetPanel asset={data} onToast={onToast}/>}
+        {tab==="aideploy"    && isAI && <AiDeploymentsPanel asset={data}/>}
         {tab==="aitools"     && isAI && <AiToolsPanel asset={data} onAsset={onAsset}/>}
         {tab==="aidata"      && isAI && <AiDataUsedPanel asset={data} onAsset={onAsset}/>}
         {tab==="airoutes"    && isAI && <AiRoutesPanel asset={data} onAsset={onAsset}/>}
@@ -32920,7 +33166,10 @@ const agoMinutes = (s)=>{
   return Number(m[1])*unit;
 };
 
+// AI agents, MCP servers and tools, and gateways are listed in the Agents section, not here.
+const catalogAssets = () => ASSETS.filter(a=>!isAiType(a.type));
 const CatalogView = ({onAsset})=>{
+  const ASSETS = catalogAssets();
   const tagCtx = useTagCtx();
   const [q,         setQ]         = useState("");
   const [view,      setView]      = useState("table");
@@ -54020,7 +54269,7 @@ const ROLES_CONFIG = {
     badge: "rgba(238,36,36,0.15)",
     desc:  "Full platform access including settings, user management, and all configurations.",
     rbacRole: "admin",
-    nav: ["home","search","stewardship","catalog","quality","policymanager","policymanager2","policymanager3","certifications","glossary","domains","dataproducts","knowledgelayer","semanticlayer","ontologies","knowledgegraphs","context","settings","tags"],
+    nav: ["home","search","stewardship","catalog","agents","quality","policymanager","policymanager2","policymanager3","certifications","glossary","domains","dataproducts","knowledgelayer","semanticlayer","ontologies","knowledgegraphs","context","settings","tags"],
     homeWidgets: ["metrics","tasks","quality","recentAssets","services","activity"],
   },
   steward: {
@@ -54033,7 +54282,7 @@ const ROLES_CONFIG = {
     desc:  "Govern assets in your domain: certify data, manage glossary terms, resolve conflicts.",
     rbacRole: "steward",
     domain: "Commerce",
-    nav: ["home","search","stewardship","catalog","quality","policymanager","policymanager2","policymanager3","certifications","glossary","domains","dataproducts","knowledgelayer","semanticlayer","ontologies","knowledgegraphs","context","tags"],
+    nav: ["home","search","stewardship","catalog","agents","quality","policymanager","policymanager2","policymanager3","certifications","glossary","domains","dataproducts","knowledgelayer","semanticlayer","ontologies","knowledgegraphs","context","tags"],
     homeWidgets: ["tasks","certQueue","qualityAlerts","recentAssets","activity"],
   },
   analyst: {
@@ -54045,7 +54294,7 @@ const ROLES_CONFIG = {
     badge: "rgba(2,132,199,0.12)",
     desc:  "Browse the catalog, explore lineage, run quality checks, and access approved datasets.",
     rbacRole: "analyst",
-    nav: ["home","search","catalog","quality","glossary","domains","dataproducts","knowledgelayer","semanticlayer","ontologies","knowledgegraphs","context"],
+    nav: ["home","search","catalog","agents","quality","glossary","domains","dataproducts","knowledgelayer","semanticlayer","ontologies","knowledgegraphs","context"],
     homeWidgets: ["metrics","recentAssets","quality","lineageSnippet","activity"],
   },
   engineer: {
@@ -54057,7 +54306,7 @@ const ROLES_CONFIG = {
     badge: "rgba(124,58,237,0.12)",
     desc:  "Manage pipelines, monitor ingestion health, trace lineage, and maintain data contracts.",
     rbacRole: "engineer",
-    nav: ["home","search","catalog","quality","knowledgelayer","semanticlayer","ontologies","knowledgegraphs","context","settings"],
+    nav: ["home","search","catalog","agents","quality","knowledgelayer","semanticlayer","ontologies","knowledgegraphs","context","settings"],
     homeWidgets: ["services","metrics","quality","lineageSnippet","recentAssets","activity"],
   },
   viewer: {
@@ -54069,7 +54318,7 @@ const ROLES_CONFIG = {
     badge: "rgba(75,75,96,0.12)",
     desc:  "Read-only access to approved domains, certified assets and published dashboards.",
     rbacRole: "viewer",
-    nav: ["home","search","catalog","glossary","domains","dataproducts","knowledgelayer","semanticlayer","ontologies","knowledgegraphs","context"],
+    nav: ["home","search","catalog","agents","glossary","domains","dataproducts","knowledgelayer","semanticlayer","ontologies","knowledgegraphs","context"],
     homeWidgets: ["recentAssets","certifiedAssets","activity"],
   },
 };
@@ -74347,7 +74596,7 @@ export default function App(){
     setDeepLinkModelId(payload?.modelId ?? null);
     setNav(id); setAssetStack([]);
   };
-  const handleAsset     = (a) => { setAssetStack([a]); setNav("catalog"); };
+  const handleAsset     = (a) => { setAssetStack([a]); setNav(isAiType(a.type) ? "agents" : "catalog"); };
   const handleAssetPush = (a) => setAssetStack(s=>[...s,a]);
   const handleAssetBack = ()  => setAssetStack(s=>s.slice(0,-1));
   const showToast    = (msg,type="success") => setToast({msg,type,key:Date.now()});
@@ -74372,11 +74621,12 @@ export default function App(){
 
   const renderPage = () => {
     const currentAsset = assetStack.length>0 ? assetStack[assetStack.length-1] : null;
-    if(nav==="catalog"&&currentAsset) return <AssetDetail asset={currentAsset} assetStack={assetStack} onBack={handleAssetBack} onAsset={handleAssetPush} onToast={showToast} onNav={handleNav}/>;
+    if((nav==="catalog"||nav==="agents")&&currentAsset) return <AssetDetail asset={currentAsset} assetStack={assetStack} onBack={handleAssetBack} onAsset={handleAssetPush} onToast={showToast} onNav={handleNav}/>;
     switch(nav){
       case "home":          return <HomeView onNav={handleNav} onToast={showToast} role={role} roleCfg={roleCfg}/>;
       case "search":        return <SearchView onAsset={handleAsset}/>;
       case "catalog":       return <CatalogView onAsset={handleAsset}/>;
+      case "agents":        return <AgentsView onAsset={handleAsset} onToast={showToast}/>;
       case "quality":       return <QualityView onToast={showToast}/>;
       case "policymanager": return <PolicyManagerView onToast={showToast} onNav={handleNav} deepLinkPolicyId={deepLinkPolicyId}/>;
       case "policymanager2": return <PolicyManager2View onToast={showToast} onNav={handleNav}/>;
