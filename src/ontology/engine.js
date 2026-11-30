@@ -171,6 +171,7 @@ export function toShacl(ont) {
         if (k.kind === "values") lines.push(`sh:in ( ${String(k.value).split(/\s*,\s*/).map(lit).join(" ")} )`);
         if (k.kind === "range") { const [lo, hi] = String(k.value).split(/\s*\.\.\s*/); if (lo) lines.push(`sh:minInclusive ${lo}`); if (hi) lines.push(`sh:maxInclusive ${hi}`); }
         if (k.severity === "warning") lines.push("sh:severity sh:Warning");
+        if (k.severity === "info") lines.push("sh:severity sh:Info");
       });
       return `  sh:property [ ${lines.join(" ; ")} ]`;
     });
@@ -299,7 +300,8 @@ export function importTurtle(text) {
       let pr = c.props.find((p) => p.iri === path.id || propSlug(p.name) === local(path.id));
       if (!pr) { pr = { id: `p_${slug(local(path.id))}`, name: humanize(local(path.id)), iri: path.id, datatype: "string", required: false, desc: "" }; c.props.push(pr); }
       const dt = val(ps.id, SH + "datatype"); if (dt) pr.datatype = XS[local(dt.id)] || pr.datatype;
-      const sev = (val(ps.id, SH + "severity") || {}).id === SH + "Warning" ? "warning" : "violation";
+      const sevId = (val(ps.id, SH + "severity") || {}).id;
+      const sev = sevId === SH + "Warning" ? "warning" : sevId === SH + "Info" ? "info" : "violation";
       const add = (kind, value) => constraints.push({ id: `k_${c.id}_${slug(pr.name)}_${kind}`, classId: c.id, prop: pr.name, kind, value, severity: sev, desc: "" });
       const min = val(ps.id, SH + "minCount"); if (min && Number(min.lit) >= 1) { add("required", ""); pr.required = true; }
       const max = val(ps.id, SH + "maxCount"); if (max && Number(max.lit) === 1) add("unique", "");

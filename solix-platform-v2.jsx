@@ -2769,7 +2769,12 @@ let _dqIncSeq = 0;
 const runDQCase = (id, batchOverride) => {
   const cur = DQ_TEST_CASES.find(t => t.id === id);
   if (!cur || cur.readOnly) return cur;
-  const ev = dqEvaluate(cur, batchOverride);
+  let ev = dqEvaluate(cur, batchOverride);
+  // An ontology rule's SHACL severity decides what a failure does: a Violation fails
+  // the check (incident → Workspace); a Warning or an Info is recorded as a warning and
+  // sent to notifications.
+  const ontSev = cur.ontology && cur.ontology.severity;
+  if (ontSev && ontSev !== "violation" && ev.status === "Failed") ev = { ...ev, status: "Warning" };
   let next = { ...ev, lastRun: "just now", history: [...(cur.history||[]), ev.status === "Success" ? 1 : ev.status === "Warning" ? 0.5 : 0].slice(-15) };
   // a range check's observation joins the series the next relative threshold averages
   if (cur.data?.value != null) next = { ...next, data: { ...cur.data, series: [...(cur.data.series||[]), cur.data.value].slice(-30) } };
@@ -2783,7 +2788,7 @@ const runDQCase = (id, batchOverride) => {
       next = { ...next, incidentId: open.id };
     } else {
       const owner = dqCaseOwner(next);
-      const inc = { id: `inc${Date.now()}_${++_dqIncSeq}`, title: `${next.defName} failed on ${next.table}${next.col ? "." + next.col : ""}`,
+      const inc = { id: `inc${Date.now()}_${++_dqIncSeq}`, title: `${next.ontology ? `${next.ontology.name} rule · ${next.ontology.label}` : next.defName} failed on ${next.table}${next.col ? "." + next.col : ""}`,
         severity: next.severity || "Medium", status: "Open", table: next.table, col: next.col, tcId: id, opened: at,
         assignee: owner, rootCause: "", resolutionReason: "", resolved: null, affectedRows: affected,
         timeline: [{ action: "Incident created — test case failed", by: "system", at }, { action: `Assigned to ${owner} (table owner)`, by: "system", at }],
@@ -2793,11 +2798,19 @@ const runDQCase = (id, batchOverride) => {
       // Slack / Teams: incident card with Acknowledge / Assign to me / Resolve, and a DM to the assignee.
       if (typeof collabIncidentPost === "function") {
         collabIncidentPost(inc);
-        _convPing(collabObj("incident:" + inc.id), "incident_assigned", [owner], `Incident assigned to you · ${inc.title}`, `${inc.severity} · ${inc.table}`);
+        // An ontology rule's Violation is a Workspace item only; no separate notification.
+        if (!next.ontology) _convPing(collabObj("incident:" + inc.id), "incident_assigned", [owner], `Incident assigned to you · ${inc.title}`, `${inc.severity} · ${inc.table}`);
       }
     }
   } else if (open) {
     dqiSet(prev => prev.map(i => i.id === open.id ? { ...i, timeline: [...(i.timeline||[]), { action: next.status === "Warning" ? "Test case re-ran with a warning" : "Test case passed on re-run", by: "system", at }] } : i));
+  }
+  // Warning / Info from an ontology rule: a notification when it starts failing.
+  if (ontSev && ontSev !== "violation" && next.status === "Warning" && cur.status !== "Warning" && typeof pushNotif === "function") {
+    const sevL = ontSev === "info" ? "Info" : "Warning";
+    pushNotif({ type: "alert", event: "ont_rule_failed", asset: (next.table||"").split(".").pop(), nav: "quality",
+      title: `${sevL} · ${next.ontology.name} rule · ${(next.table||"").split(".").pop()}.${next.col}`,
+      body: `${next.ontology.label} — ${next.failedReason || "rule not met"}` });
   }
   dqtcSet(prev => prev.map(t => t.id === id ? next : t));
   return next;
@@ -5430,6 +5443,7 @@ const NOTIF_CATALOG = [
     {ev:"glossary_linked",     label:"Glossary term linked / unlinked"},
     {ev:"policy_attached",     label:"Policy attached / removed"},
     {ev:"quality_failed",      label:"Quality check failed / incident opened"},
+    {ev:"ont_rule_failed",     label:"Ontology data rule failed (warning / info)"},
     {ev:"contract_failed",     label:"Data contract validation failed"},
   ]},
   {menu:"Policies",        key:"policy",       events:[
@@ -45568,7 +45582,7 @@ const SmaiSettings = ({onToast}) => {
 // glossary keeps the word, the ontology keeps the thing. Logic lives in
 // src/ontology/ (engine.js, ai.js); this block is state and screens.
 
-const ONT_KEY = "solix-edg.prototype.ont.v4";
+const ONT_KEY = "solix-edg.prototype.ont.v5";
 const OAI_KEY = "solix-edg.prototype.oai.v1";
 
 // Seed: three worked examples (src/ontology/examples.js) — Order to Cash
@@ -45617,6 +45631,93 @@ const useOnt = () => { const [,force] = useState(0);
 const ontPatch = (id, fn) => ontSet(s=>({...s, ontologies:s.ontologies.map(o=>o.id===id ? (typeof fn==="function"?fn(o):{...o,...fn}) : o)}));
 const ontById = (id) => ontLoad().ontologies.find(o=>o.id===id);
 const ontClass = (o, id) => (o.classes||[]).find(c=>c.id===id);
+// ═══ Ontology data rules → Data Quality checks ═══════════════════════════════
+// The ontology says what valid data looks like (SHACL). Data Quality checks it: each
+// rule of an approved ontology becomes one check per table of its class, on the
+// column mapped to the rule's property. What a failure does follows the rule's SHACL
+// severity: a Violation opens an incident, which lands in the Workspace of the table
+// owner; a Warning or an Info is sent to notifications.
+const ONT_RULE_DEF = {required:"td21", unique:"td22", pattern:"td23", values:"td19", range:"td18"};
+const ONT_SEV_L = {violation:"Violation", warning:"Warning", info:"Info"};
+const ONT_RULE_SEED_FAIL = {"CRM_ACCOUNTS.PRIMARY_EMAIL":0.004, "CRM_ACCOUNTS.ACCOUNT_NAME":0.0015, "CUSTOMERS.EMAIL":0};
+const ontRuleActive = (o) => OMD.statusOf(o)==="Approved" || !!o.publishedN;
+const ontRuleKey = (o, k) => `${o.id}:${k.id}`;
+const ontRuleCount = (s) => { const m = String(s||"").replace(/,/g,"").match(/([\d.]+)\s*([KMB])?/i); if(!m) return 100000;
+  return Math.round(+m[1] * ({K:1e3, M:1e6, B:1e9}[(m[2]||"").toUpperCase()] || 1)); };
+// Every table of the rule's class that has a column mapped to the rule's property.
+const ontRuleTargets = (o, k) => {
+  const c = (o.classes||[]).find(x=>x.id===k.classId); if(!c || !k.prop) return [];
+  const p = (c.props||[]).find(x=>x.name===k.prop); if(!p) return [];
+  const ctx = mapCtx();
+  return MAP.sourcesOf(o, c.id).map(s=>{ const t = MAP.sourceTable(s, ctx);
+    const f = MAP.mappingsOf(o).find(m=>m.kind==="field" && m.classId===c.id && m.propId===p.id && m.target.table===t);
+    return t && f && f.target.column ? {table:t, column:f.target.column} : null; }).filter(Boolean);
+};
+const ontRuleCaseFor = (o, k, table, column) => {
+  const a = ASSETS.find(x=>x.name===table);
+  const key = a ? dqTableKeyFor(a) : table;
+  const def = dqDef(ONT_RULE_DEF[k.kind]);
+  const [lo, hi] = String(k.value||"").split(/\s*\.\.\s*/);
+  const params = k.kind==="pattern" ? {regex:k.value} : k.kind==="values" ? {allowedValues:String(k.value||"").split(/\s*,\s*/).filter(Boolean)}
+    : k.kind==="range" ? {minValue:lo===""||lo==null?"":+lo, maxValue:hi===""||hi==null||hi==="*"?"":+hi} : {};
+  const id = `ont_${o.id}_${k.id}_${table}`;
+  // What the table holds for this column: rows scanned and the rows that break the rule.
+  const rows = ontRuleCount(a && a.rows), h = dqHash(id);
+  // Known outcomes for the examples (the CRM copy of customers is the messy one);
+  // otherwise a stable share of value checks find bad rows.
+  const seeded = ONT_RULE_SEED_FAIL[`${table}.${column}`];
+  const breaks = seeded != null ? seeded > 0 : ["pattern","values","range"].includes(k.kind) ? h % 3 === 0 : h % 9 === 0;
+  const unexpected = !breaks ? 0 : seeded != null ? Math.max(1, Math.round(rows * seeded)) : Math.max(1, Math.round(rows * ((h % 40) + 1) / 10000));
+  const sample = k.kind==="pattern" ? "n/a" : k.kind==="values" ? "UNKNOWN" : k.kind==="range" ? "-1" : k.kind==="required" ? "(null)" : "(duplicate)";
+  const ruleLabel = `${k.prop} · ${(ONT.CONSTRAINT_KINDS[k.kind]||k.kind).toLowerCase()}`;
+  return {id, name:`${table}.${column} · ${ruleLabel}`, suiteId:`ts_ont_${key}`, table:key, col:column,
+    defId:def.id, defName:def.name, dim:def.dim, expected:k.value||def.name, params,
+    severity: (k.severity||"violation")==="violation" ? "High" : "Low",
+    ontology:{id:o.id, name:o.name, ruleId:k.id, key:ontRuleKey(o,k), severity:k.severity||"violation", label:ruleLabel},
+    data:{rows, unexpected, sample: unexpected ? [{value:sample, count:unexpected}] : []},
+    owner:(a&&a.owner)||"admin"};
+};
+// Keep Data Quality in step with the approved ontologies' rules. A new check runs once
+// when it appears; a rule's severity or value changing updates its checks in place.
+let _ontRuleSyncing = false, _ontRuleSig = null, _ontRuleBooted = false;
+const ontRuleSync = () => {
+  if(_ontRuleSyncing) return;
+  // Only when the approved rules or their column mappings change.
+  const active = ontLoad().ontologies.filter(ontRuleActive);
+  const sig = JSON.stringify(active.map(o=>[o.id, o.constraints, (o.mappings||[]).filter(m=>["dataset","table","field"].includes(m.kind)).map(m=>[m.classId, m.propId, m.target.table, m.target.column])]));
+  if(sig===_ontRuleSig) return;
+  _ontRuleSig = sig; _ontRuleSyncing = true;
+  try {
+    const want = active.flatMap(o=>(o.constraints||[]).filter(k=>ONT_RULE_DEF[k.kind])
+      .flatMap(k=>ontRuleTargets(o, k).map(t=>ontRuleCaseFor(o, k, t.table, t.column))));
+    const suites = [...new Map(want.map(c=>[c.suiteId, c])).values()].filter(c=>!DQ_SUITES.some(s=>s.id===c.suiteId));
+    if(suites.length) dqsSet(prev=>[...prev, ...suites.map(c=>({id:c.suiteId, name:`${c.table.split(".").pop()}_suite`, table:c.table, type:"table",
+      testCount:want.filter(x=>x.suiteId===c.suiteId).length, success:0, failed:0, aborted:0, lastRun:"—", nextRun:"in 8h", schedule:"0 */8 * * *",
+      owner:c.owner, desc:`Checks on ${c.table.split(".").pop()}, from ontology data rules`}))]);
+    const have = new Map(DQ_TEST_CASES.filter(t=>t.ontology).map(t=>[t.id, t]));
+    const fresh = want.filter(c=>!have.has(c.id)).map(c=>c.id);
+    const wantIds = new Set(want.map(c=>c.id));
+    // A rule edited (value, severity) or a column re-mapped: its existing checks re-run.
+    const defOf = (t) => JSON.stringify([t.params, t.ontology && t.ontology.severity, t.data, t.col]);
+    const changed = want.filter(c=>have.has(c.id) && defOf(have.get(c.id))!==defOf(c)).map(c=>c.id);
+    dqtcSet(prev=>[...prev.filter(t=>!t.ontology || wantIds.has(t.id)).map(t=>{ const w = want.find(c=>c.id===t.id);
+      // the definition follows the rule; the run state stays
+      return w ? {...t, name:w.name, expected:w.expected, params:w.params, severity:w.severity, ontology:w.ontology, defId:w.defId, defName:w.defName, dim:w.dim, data:w.data} : t; }),
+      ...want.filter(c=>fresh.includes(c.id)).map(c=>({...c, status:"Success", lastVal:"—", lastRun:"Not run yet", history:[], failedReason:"", incidentId:null}))]);
+    [...fresh, ...changed].forEach(id=>runDQCase(id));
+    // Checks are kept across reloads; incidents and notifications are not. On start
+    // every rule check runs once, so a failing one raises its Workspace item or
+    // notification again.
+    if(!_ontRuleBooted){ _ontRuleBooted = true;
+      DQ_TEST_CASES.filter(t=>t.ontology && !fresh.includes(t.id) && !changed.includes(t.id))
+        .forEach(t=>{ dqtcSet(prev=>prev.map(x=>x.id===t.id?{...x, status:"Success", incidentId:null}:x)); runDQCase(t.id); }); }
+  } finally { _ontRuleSyncing = false; }
+};
+_ontSubs.add(()=>setTimeout(ontRuleSync, 0));
+setTimeout(ontRuleSync, 0);
+// The checks a rule runs as, for the rule list and the rule editor.
+const ontRuleChecks = (o, k) => DQ_TEST_CASES.filter(t=>t.ontology && t.ontology.key===ontRuleKey(o, k));
+const ontRuleRun = (o, k) => ontRuleChecks(o, k).map(t=>runDQCase(t.id)).filter(Boolean);
 
 // ── Ontology AI settings and decisions (same shape as Semantic Models) ──
 const OAI_DEFAULT = {
@@ -45819,7 +45920,7 @@ const OntClassDrawer = ({o, cls, onClose, onToast, onAsset, apply}) => {
   const propName = (col) => slPretty(/[a-z]/.test(col) ? col : String(col).toLowerCase());
   const keyName = (k) => { const x = keyCol(k); return x ? propName(x.c.name) : k; };
   const setPickCol = (t, col, patch) => setPick(p=>({...p, [t]:{...(p[t]||{}), [col]:{on:true, key:colKey(col), ...((p[t]||{})[col]||{}), ...patch}}}));
-  const setPickAll = (t, on) => setPick(p=>({...p, [t]:Object.fromEntries((SCHEMA[t]||[]).map(c=>[c.name, {on:true, key:colKey(c.name), ...((p[t]||{})[c.name]||{}), on}]))}));
+  const setPickAll = (t, on) => setPick(p=>({...p, [t]:Object.fromEntries((SCHEMA[t]||[]).map(c=>[c.name, {key:colKey(c.name), ...((p[t]||{})[c.name]||{}), on}]))}));
   const mkSource = (table) => { const a = ontAssetFor(table); const s = MAP.sourceFor(ctx, table, a?a.id:null);
     return {id:ONT.uid("map"), kind:s.kind, classId:d.id, target:s.target, status:"approved", by:me, at:at(), prov:{by:"human"}}; };
   const mkField = (srcM, pid, col) => { const table = MAP.sourceTable(srcM, ctx);
@@ -46323,6 +46424,31 @@ const OntRelDrawer = ({o, rel, onClose, onToast, apply}) => {
     </OntDrawerShell>
   );
 };
+// The Data Quality checks a rule runs as: one per table of its class.
+const OntRuleChecks = ({o, k, onToast}) => {
+  const [cases] = useDQTestCases();
+  const checks = cases.filter(t=>t.ontology && t.ontology.key===ontRuleKey(o, k));
+  const targets = ontRuleTargets(o, k);
+  const SC = {Success:T.green, Warning:T.amber, Failed:T.rose, Aborted:T.textMuted};
+  return (<>
+    <div style={{display:"flex",alignItems:"center",gap:8,margin:"6px 0 8px",paddingTop:14,borderTop:`1px solid ${T.border}`}}>
+      <span style={{fontSize:11,fontWeight:700,color:T.textMuted,letterSpacing:".05em",textTransform:"uppercase",flex:1}}>Data Quality checks · {checks.length}</span>
+      {checks.length>0 && <Btn small onClick={()=>{ const r = ontRuleRun(o, k); const bad = r.filter(x=>x.status!=="Success").length;
+        onToast&&onToast(`${r.length} check${r.length===1?"":"s"} run · ${bad ? `${bad} not met` : "all passed"}`, bad?"error":"success"); }}>Run now</Btn>}
+    </div>
+    {!ontRuleActive(o) ? <div style={{fontSize:11.5,color:T.textMuted}}>Runs once the ontology is approved</div>
+      : !ONT_RULE_DEF[k.kind] ? <div style={{fontSize:11.5,color:T.textMuted}}>Relationship counts are not checked on the data</div>
+      : !targets.length ? <div style={{fontSize:11.5,color:T.amber}}>No table has a column mapped to {k.prop}</div>
+      : <div style={{background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:9,overflow:"hidden"}}>
+        {checks.map((t,i)=>(
+          <div key={t.id} style={{display:"grid",gridTemplateColumns:"1.4fr .8fr 1.6fr",gap:8,alignItems:"center",padding:"7px 12px",borderBottom:i<checks.length-1?`1px solid ${T.border}`:"none"}}>
+            <span style={{fontSize:11.5,fontFamily:"ui-monospace,monospace",color:T.text}}>{t.table.split(".").pop()}.{t.col}</span>
+            <span style={{fontSize:11,fontWeight:700,color:SC[t.status]||T.textMuted}}>{t.lastRun==="Not run yet"?"Not run":t.status==="Success"?"Passed":t.status==="Warning"?"Not met":t.status}</span>
+            <span style={{fontSize:11,color:T.textMuted,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.lastVal} · {t.lastRun}</span>
+          </div>))}
+      </div>}
+  </>);
+};
 const OntConstraintDrawer = ({o, con, onClose, onToast, apply}) => {
   const ap = apply || ((f)=>ontPatch(o.id, f));
   const isNew = !con || !con.id;
@@ -46351,7 +46477,9 @@ const OntConstraintDrawer = ({o, con, onClose, onToast, apply}) => {
       </div>
       <div style={{display:"flex",gap:10}}>
         <div style={{flex:1}}><OntField label="Rule type"><SLSelect value={d.kind} onChange={e=>setD({...d,kind:e.target.value})} options={Object.entries(ONT.CONSTRAINT_KINDS).map(([v,l])=>({v,l}))}/></OntField></div>
+        <div style={{flex:1}}><OntField label="Severity"><SLSelect value={d.severity||"violation"} onChange={e=>setD({...d,severity:e.target.value})} options={Object.entries(ONT_SEV_L).map(([v,l])=>({v,l}))}/></OntField></div>
       </div>
+      <div style={{fontSize:11,color:T.textMuted,marginTop:-6,marginBottom:10}}>{(d.severity||"violation")==="violation" ? "A failing check opens a Workspace item for the table owner" : "A failing check sends a notification"}</div>
       {(d.kind==="range"||d.kind==="cardinality") ? (()=>{ const [lo, hi] = String(d.value||"").split("..");
           const set = (a, b) => setD({...d, value:`${a}..${b}`});
           return <div style={{display:"flex",gap:10}}>
@@ -46361,6 +46489,7 @@ const OntConstraintDrawer = ({o, con, onClose, onToast, apply}) => {
         : needsValue && <OntField label={({pattern:"Format (regular expression)", values:"Allowed values (comma-separated)"})[d.kind]}>
         <Input2 value={d.value} onChange={e=>setD({...d,value:e.target.value})} placeholder={({pattern:"^[^@]+@[^@]+$", values:"active, paused, closed"})[d.kind]}/></OntField>}
       <OntField label="Description"><Input2 multiline rows={2} value={d.desc} onChange={e=>setD({...d,desc:e.target.value})}/></OntField>
+      {!isNew && <OntRuleChecks o={o} k={con} onToast={onToast}/>}
     </OntDrawerShell>
   );
 };
@@ -47272,8 +47401,8 @@ const OntEditorWizard = ({o, onClose, onSaved, onToast, onAsset}) => {
               {toolbar({addLabel:"Add constraint", onAdd:()=>setConEdit("new"), disabled:!draft.classes.length, bulkUi:<>
                 <Btn small ghost onClick={()=>bulk(l=>apply(x=>({...x, constraints:x.constraints.filter(k=>!l.includes(k.id))})), "Constraints removed")}>Delete</Btn></>})}
               <OntTable empty={!draft.classes.length?"Add a class first":q?"No constraints match":"No constraints yet"} onRow={r=>setConEdit(r.k)}
-                cols={[{l:<AllCheck items={conRows.map(k=>k.id)}/>,w:"28px"},{l:"Class"},{l:"Property"},{l:"Constraint type"},{l:"Value",w:"1.3fr"}]}
-                rows={conRows.map(k=>({key:k.id, k, cells:[<Check id={k.id}/>, nm(k.classId), k.prop||"Entire class", ONT.CONSTRAINT_KINDS[k.kind], k.value||"—"]}))}/>
+                cols={[{l:<AllCheck items={conRows.map(k=>k.id)}/>,w:"28px"},{l:"Class"},{l:"Property"},{l:"Constraint type"},{l:"Value",w:"1.3fr"},{l:"Severity",w:".7fr"}]}
+                rows={conRows.map(k=>({key:k.id, k, cells:[<Check id={k.id}/>, nm(k.classId), k.prop||"Entire class", ONT.CONSTRAINT_KINDS[k.kind], k.value||"—", ONT_SEV_L[k.severity||"violation"]]}))}/>
             </>}
 
             {sec==="review" && <div style={{maxWidth:680}}>
@@ -48317,6 +48446,7 @@ const ontBlocking = (o) => OMD.blockingIssues(o, ontMdCtx(), ONT.validate(o).fil
 
 // ── Validation: data rules (documented), mapping checks (automatic), expected answers ──
 const OntValidationTab = ({o, me, onRule, onOpenMapping, onToast}) => {
+  const [dqCases] = useDQTestCases();   // the rules' Data Quality checks
   const [view, setView] = useState("rules");
   const [testEdit, setTestEdit] = useState(null);
   const [q, setQ] = useState("");
@@ -48342,8 +48472,12 @@ const OntValidationTab = ({o, me, onRule, onOpenMapping, onToast}) => {
       {view==="tests" && <Btn variant="primary" icon={Ic.plus(10)} onClick={()=>setTestEdit("new")} disabled={!o.rels.length}>Add expected answer</Btn>}
     </div>
     {view==="rules" && <OntTable empty={q?"No rules match":"No data rules yet"} onRow={r=>onRule(r.k)}
-      cols={[{l:"Class"},{l:"Property"},{l:"Rule"},{l:"Value",w:"1.6fr"},{l:"Description",w:"1.8fr"}]}
-      rows={rules.map(k=>({key:k.id, k, cells:[nm(k.classId), k.prop||"—", ONT.CONSTRAINT_KINDS[k.kind], ontRuleValue(k), k.desc||"—"]}))}/>}
+      cols={[{l:"Class"},{l:"Property"},{l:"Rule"},{l:"Value",w:"1.4fr"},{l:"Severity",w:".7fr"},{l:"Checks",w:"1.1fr"},{l:"Description",w:"1.6fr"}]}
+      rows={rules.map(k=>({key:k.id, k, cells:[nm(k.classId), k.prop||"—", ONT.CONSTRAINT_KINDS[k.kind], ontRuleValue(k), ONT_SEV_L[k.severity||"violation"], (()=>{ const cs = dqCases.filter(t=>t.ontology && t.ontology.key===ontRuleKey(o, k));
+        if(!ontRuleActive(o)) return <span style={{color:T.textMuted}}>After approval</span>;
+        if(!cs.length) return <span style={{color:T.textMuted}}>{ONT_RULE_DEF[k.kind]?"No mapped column":"—"}</span>;
+        const bad = cs.filter(t=>t.status==="Failed"||t.status==="Warning").length;
+        return <span style={{color:bad?(k.severity&&k.severity!=="violation"?T.amber:T.rose):T.green,fontWeight:600}}>{cs.length} table{cs.length===1?"":"s"} · {bad?`${bad} not met`:"passing"}</span>; })(), k.desc||"—"]}))}/>}
     {view==="report" && <OntTable empty="✓ Conforms · no results" onRow={r=>onOpenMapping&&onOpenMapping(r.r)}
       cols={[{l:"Severity",w:".7fr"},{l:"Item",w:"1.6fr"},{l:"Issue",w:"2.4fr"}]}
       rows={rep.results.map((r,i)=>({key:i, r, cells:[<OntSevChip s={r.severity}/>, ontNodeLabel(o, r.focusNode), r.message]}))}/>}

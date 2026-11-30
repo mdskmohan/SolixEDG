@@ -345,7 +345,8 @@ export function businessShapes(ont) {
   const C = (cid) => (o.classes || []).find((c) => c.id === cid);
   (o.classes || []).forEach((c) => {
     const ks = (o.constraints || []).filter((k) => k.classId === c.id);
-    const sev = (k) => (k.severity === "warning" ? "Warning" : "Violation");
+    // SHACL's three levels: sh:Violation (default), sh:Warning, sh:Info.
+    const sev = (k) => (k.severity === "warning" ? "Warning" : k.severity === "info" ? "Info" : "Violation");
     const props = [];
     (c.props || []).forEach((p) => {
       const ps = { path: p.iri, name: p.name, datatype: X(XSD[p.datatype] || "xsd:string") };
@@ -356,7 +357,7 @@ export function businessShapes(ont) {
         if (k.kind === "pattern") ps.pattern = String(k.value);
         if (k.kind === "values") ps.in = String(k.value).split(/\s*,\s*/).filter(Boolean);
         if (k.kind === "range") { const [lo, hi] = String(k.value).split(/\s*\.\.\s*/); if (lo !== "" && lo != null && !isNaN(+lo)) ps.minInclusive = +lo; if (hi !== "" && hi != null && !isNaN(+hi)) ps.maxInclusive = +hi; }
-        if (k.severity === "warning") ps.severity = "Warning";
+        if (k.severity === "warning" || k.severity === "info") ps.severity = sev(k);
       });
       props.push(ps);
     });
@@ -367,7 +368,7 @@ export function businessShapes(ont) {
       ks.filter((k) => k.kind === "cardinality" && k.prop === r.name).forEach((k) => {
         const [lo, hi] = String(k.value).split(/\s*\.\.\s*/);
         if (lo && !isNaN(+lo)) ps.minCount = +lo; if (hi && hi !== "*" && !isNaN(+hi)) ps.maxCount = +hi;
-        if (k.severity === "warning") ps.severity = sev(k);
+        if (k.severity === "warning" || k.severity === "info") ps.severity = sev(k);
       });
       props.push(ps);
     });
