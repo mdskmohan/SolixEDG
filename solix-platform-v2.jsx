@@ -1820,7 +1820,7 @@ const AI_USE_SRC = {
 const AI_NATIVE_GW = "solix-ai-gateway";
 const AI_GATEWAY_META = {
   "solix-ai-gateway":{native:true, vendor:"Solix AI Gateway", core:"agentgateway · Apache 2.0", version:"1.0.0", env:"Production",
-    endpoint:"https://agents.corp.local/mcp", controlPlane:"Solix EDG", traffic:"Model, MCP and A2A",
+    endpoint:"https://agents.corp.local", controlPlane:"Solix EDG", traffic:"Model, MCP and A2A",
     telemetry:"Every call decided and logged", window:"Last 7 days", synced:"Live"},
   "agentgateway-prod":{native:false, vendor:"agentgateway", version:"0.9.2", env:"Production", endpoint:"https://ai-gw.corp.local",
     telemetry:"OpenTelemetry GenAI traces", window:"Last 7 days", synced:"2026-11-23 06:00",
@@ -31268,6 +31268,7 @@ const AgentStatusPill = ({s})=>{ const c = {Approved:"#16a34a","In Review":"#d97
   return <span style={{fontSize:10.5,fontWeight:700,color:c,background:`${c}12`,border:`1px solid ${c}40`,borderRadius:4,padding:"1px 7px",whiteSpace:"nowrap"}}>{s}</span>; };
 const AgentsView = ({onAsset, onToast})=>{
   const gw = useAigw();
+  useSgw();
   useAgentsVer();
   const [regOpen, setRegOpen] = useState(false);
   const [tab, setTab] = useState("agents");
@@ -31408,14 +31409,17 @@ const AgentsView = ({onAsset, onToast})=>{
         </AiTable>}
 
         {regOpen&&<RegisterAgentDrawer onClose={()=>setRegOpen(false)} onToast={onToast} onAsset={onAsset}/>}
-        {tab==="gateways"&&<AiTable cols={["Gateway","Vendor","Environment","Endpoint","Agents","MCP servers","Synced"]}>
+        {tab==="gateways"&&<AiTable cols={["Gateway","Vendor","Runs in","Environment","Endpoint","Replicas","Agents","Synced"]}>
           {gateways.map(a=>{ const m = AI_GATEWAY_META[a.name]||{}; return (
             <tr key={a.id} style={aiTr}>
               <td style={akgTd}><span style={{display:"inline-flex",gap:6,alignItems:"center"}}><AiLink name={a.name} ai onAsset={onAsset}/>{m.native&&<AiNativePill/>}</span></td>
-              <td style={akgTd}>{m.vendor}</td><td style={akgTd}>{m.env}</td>
+              <td style={akgTd}>{m.vendor}</td>
+              <td style={akgTd}>{m.native ? (sgwPrimary(_sgw).setup.placement==="hosted"?"Solix-hosted":"Your network") : "Third-party"}</td>
+              <td style={akgTd}>{m.env}</td>
               <td style={akgTd}><span style={akgMono}>{m.endpoint}</span></td>
+              <td style={akgTd}>{m.native ? (()=>{ const c = sgwPrimary(_sgw); const all = c.replicas.filter(r=>r.state!=="Revoked"); const ok = all.filter(r=>r.state==="Healthy").length;
+                return <span style={{color:ok<all.length?T.amber:T.green,fontWeight:600}}>{ok} / {all.length} healthy</span>; })() : "—"}</td>
               <td style={akgTd}>{Object.keys(AGENT_META).filter(x=>AGENT_META[x].gateway===a.name).length}</td>
-              <td style={akgTd}>{Object.keys(MCP_SERVER_META).filter(x=>MCP_SERVER_META[x].gateway===a.name).length}</td>
               <td style={akgTd}>{m.synced}</td>
             </tr>); })}
         </AiTable>}
@@ -31497,42 +31501,70 @@ const SGW_LEVEL_POLICIES = {
 const sgwPolicyNames = p => Object.keys(p||{}).filter(k=>p[k]!==undefined&&p[k]!==null);
 const sgwPolLabel = k => (SGW_POLICY_DEFS[k]||{}).label || k;
 
-// ── Setup model: what an admin decides when connecting the gateway. The agentgateway
+// ── Setup model: what an admin decides when connecting a gateway. The agentgateway
 // configuration (gateways, routes, llm) is generated from it by sgwFromSetup.
+// Placement "network" = Solix-managed gateway in the customer's network (EDG is the control
+// plane; replicas enroll and poll outbound). Placement "hosted" = Solix runs it.
+const SGW_STORES = [{v:"aws",l:"AWS Secrets Manager"},{v:"azure",l:"Azure Key Vault"},{v:"vault",l:"HashiCorp Vault"},{v:"k8s",l:"Kubernetes secrets"}];
+// Secrets that exist in the customer's store (network) or in the Solix vault (hosted).
+const SGW_VAULT = ["llm/openai-key","llm/anthropic-key","llm/gemini-key","mcp/oracle-hr-oauth","mcp/claims-token","mcp/snowflake-oauth","tls/agents-corp-local"];
+const SGW_HOSTED_VAULT = ["llm/openai-key","llm/anthropic-key","llm/gemini-key"];
+const SGW_REGIONS = ["us-east-1","us-west-2","eu-west-1"];
+const SGW_WINDOWS = [{v:"any",l:"Any time"},{v:"sun-02",l:"Sundays 02:00–04:00 UTC"},{v:"daily-01",l:"Daily 01:00–03:00 UTC"}];
+const SGW_RELEASE = {current:"1.0.0", latest:"1.1.0", notes:["A2A Agent Card refresh","Faster configuration apply","MCP session reconnect"]};
+const sgwNow = () => "2026-12-01 "+new Date().toTimeString().slice(0,5);
+const sgwNewToken = () => { const t = new Date(); const hm = t.toTimeString().slice(0,5);
+  return {value:"egt_"+Math.random().toString(36).slice(2,10)+Math.random().toString(36).slice(2,10), issued:`2026-12-01 ${hm}`, expires:`2026-12-02 ${hm}`}; };
+const sgwHostedHost = region => `jnj.${region}.gw.solixcloud.com`;
+const sgwIsInternal = url => { const h = String(url||"").replace(/^https?:\/\//,"").split(/[/:]/)[0];
+  return /\.(local|internal|corp|lan|intranet)$/.test(h) || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || (!!h && !h.includes(".")); };
+const sgwStoreLabel = st => st.placement==="hosted" ? "Solix vault" : (SGW_STORES.find(x=>x.v===st.secretStore.provider)||{}).l;
+const sgwSecretRef = (st, name) => !name ? "" : st.placement==="hosted" ? `solix-vault:${name}` : `${st.secretStore.provider}:${st.secretStore.prefix}${name}`;
+const sgwSecretFound = (st, name) => (st.placement==="hosted" ? SGW_HOSTED_VAULT : SGW_VAULT).includes(name);
+const sgwHost = st => st.placement==="hosted" ? sgwHostedHost(st.region) : st.host;
+const sgwHttps = st => st.placement==="hosted" || st.tlsMode!=="none";
+const sgwBase = st => { const tls = sgwHttps(st); const port = st.placement==="hosted" ? "443" : String(st.port||"");
+  return `${tls?"https":"http"}://${sgwHost(st)||"gateway"}${(tls&&port==="443")||(!tls&&port==="80")||!port?"":":"+port}`; };
+
 const SGW_SETUP_SEED = {
-  name:"solix_ai_gateway_prod", env:"Production", region:"us-east-1",
-  replicas:[],
-  host:"agents.corp.local", port:"443", tls:"secret://gateway/tls-agents",
+  name:"solix_ai_gateway_prod", env:"Production", region:"us-east-1", placement:"network",
+  host:"agents.corp.local", port:"443", tlsMode:"gateway", tlsSecret:"tls/agents-corp-local",
+  secretStore:{provider:"aws", prefix:"solix/ai-gateway/"},
   idp:{required:true, issuer:SGW_IDP.issuer, audience:SGW_IDP.audience, jwks:SGW_IDP.jwks},
   models:[
-    {name:"gpt-4o", provider:"openAI", apiKey:"secret://llm/openai-key", region:""},
-    {name:"claude-sonnet-5-5", provider:"anthropic", apiKey:"secret://llm/anthropic-key", region:""},
+    {name:"gpt-4o", provider:"openAI", apiKey:"llm/openai-key", region:""},
+    {name:"claude-sonnet-5-5", provider:"anthropic", apiKey:"llm/anthropic-key", region:""},
     {name:"anthropic.claude-sonnet-5-5", provider:"bedrock", apiKey:"", region:"us-east-1"},
   ],
   servers:[
     {name:"snowflake", url:"https://snowflake-mcp.corp.local/mcp", transport:"mcp", auth:"passthrough"},
-    {name:"oracle-hr", url:"https://hr-mcp.corp.local/mcp", transport:"mcp", auth:"secret://mcp/oracle-hr-oauth"},
-    {name:"claims", url:"https://claims-mcp.corp.local/mcp", transport:"mcp", auth:"secret://mcp/claims-token"},
+    {name:"oracle-hr", url:"https://hr-mcp.corp.local/mcp", transport:"mcp", auth:"mcp/oracle-hr-oauth"},
+    {name:"claims", url:"https://claims-mcp.corp.local/mcp", transport:"mcp", auth:"mcp/claims-token"},
   ],
   agents:[
     {name:"claims-review", url:"https://claims-review.corp.local:8443"},
   ],
-  controls:{admission:true, quarantine:true, failMode:"closed", promptGuard:true, rateLimit:"600"},
+  controls:{admission:true, quarantine:true, promptGuard:true, rateLimit:"600",
+    offlineHours:"24", offlineAction:"block", bufferHours:"1", bufferFull:"route", pollSeconds:"15"},
+  upgrades:{mode:"auto", window:"sun-02"},
 };
 const sgwFromSetup = st => {
-  const ref = ["default/agents"];
+  const ref = ["default/agents"]; const hosted = st.placement==="hosted";
+  const sec = n => sgwSecretRef(st, n);
   const rl = /^\d+$/.test(String(st.controls.rateLimit||"")) ? {localRateLimit:{type:"requests", maxTokens:Number(st.controls.rateLimit), fillInterval:"60s"}} : {};
+  const tlsOnGw = hosted || st.tlsMode==="gateway";
   return {
-    gateways:[{name:"default", port:Number(st.port)||443, bindAddress:"", protocol:st.tls?"HTTPS":"HTTP", tls:st.tls||"",
+    gateways:[{name:"default", port: hosted ? 443 : st.tlsMode==="lb" ? 8080 : (Number(st.port)||443), bindAddress:"", protocol: tlsOnGw?"HTTPS":"HTTP",
+      tls: tlsOnGw ? (hosted ? "solix-managed" : sec(st.tlsSecret)) : "",
       policies: st.idp.required ? {jwtAuth:{mode:"strict", issuer:st.idp.issuer, audiences:st.idp.audience, jwks:st.idp.jwks}} : {},
-      listeners:[{name:"agents", hostname:st.host, policies:{}}]}],
-    llm:{gateways:ref, models:st.models.map(m=>({name:m.name, provider:m.provider, model:"", apiKey:m.apiKey||"", region:m.region||""})),
+      listeners:[{name:"agents", hostname:sgwHost(st), policies:{}}]}],
+    llm:{gateways:ref, models:st.models.map(m=>({name:m.name, provider:m.provider, model:"", apiKey:m.apiKey?sec(m.apiKey):"", region:m.region||""})),
       policies:{...rl, ...(st.controls.promptGuard?{promptGuard:{builtins:"email, ssn, creditCard", action:"reject"}}:{})}},
     mcp:{gateways:ref, targets:[], policies:{}},
     routes:[
       ...st.servers.map(s=>({name:`mcp-${s.name}`, gateways:ref, matches:[{path:{kind:"pathPrefix", value:`/mcp/${s.name}`}, method:""}],
         policies:{...rl, retry:{attempts:1}}, backends:[{mcp:{targets:[{name:s.name, kind:s.transport||"mcp", host:s.url}]},
-          policies:{backendAuth: s.auth==="passthrough" ? {kind:"passthrough"} : {kind:"key", secret:s.auth}}}]})),
+          policies:{backendAuth: s.auth==="passthrough" ? {kind:"passthrough"} : {kind:"key", secret:sec(s.auth)}}}]})),
       ...st.agents.map(a=>({name:`a2a-${a.name}`, gateways:ref, matches:[{path:{kind:"pathPrefix", value:`/a2a/${a.name}`}, method:""}],
         policies:{a2a:{}, ...rl, retry:{attempts:1}}, backends:[{host:a.url, policies:{}}]})),
     ],
@@ -31569,25 +31601,51 @@ const sgwServes = (cfg, g) => { const on = refs => (refs||[]).some(r=>String(r).
   const k = new Set(); if(cfg.llm.models.length && on(cfg.llm.gateways)) k.add("llm"); if(cfg.mcp.targets.length && on(cfg.mcp.gateways)) k.add("mcp");
   cfg.routes.filter(r=>on(r.gateways)).forEach(r=>k.add(sgwKind(r))); return ["llm","mcp","a2a","http"].filter(x=>k.has(x)); };
 
+// ── Gateway connections. Each holds its setup answers, the generated config, revisions,
+// replicas, enrollment token and upgrade state. conns[0] is the gateway the Agents
+// section shows (solix-ai-gateway).
+const sgwMkReplica = (id, region, rev, extra={}) => ({id, region, version:SGW_RELEASE.current, identity:"mTLS certificate", enrolled:"2026-11-14",
+  applied:rev, state:"Healthy", heartbeat:"just now", lastEvent:"—", buffer:"0%", gap:null, ...extra});
 let _sgw = {
-  revision:12, applied:sgwClone(SGW_SEED), draft:null, validation:null,
-  revisions:[
-    {rev:12, at:"2026-11-29 16:20", by:"james.oh", summary:"claims-mcp server and claims-review-a2a route", cfg:sgwClone(SGW_SEED)},
-    {rev:11, at:"2026-11-21 10:05", by:"james.oh", summary:"Token rate limit on LLM models", cfg:sgwClone(SGW_SEED)},
-    {rev:10, at:"2026-11-14 09:30", by:"maya.chen", summary:"default and internal gateways", cfg:sgwClone(SGW_SEED)},
-  ],
-  replicas:[
-    {id:"sgw-use1-a", region:"us-east-1", desired:12, applied:12, state:"Applied", heartbeat:"12s ago", lastEvent:"14s ago", gap:null},
-    {id:"sgw-use1-b", region:"us-east-1", desired:12, applied:12, state:"Applied", heartbeat:"9s ago",  lastEvent:"21s ago", gap:null},
-    {id:"sgw-euw1-a", region:"eu-west-1", desired:12, applied:12, state:"Disconnected", heartbeat:"14 min ago", lastEvent:"16 min ago", gap:"09:12–09:26 · 1,240 events buffered"},
-  ],
+  conns:[{
+    id:"sgw-prod", setup:sgwClone(SGW_SETUP_SEED), applied:sgwClone(SGW_SEED), revision:12, created:"2026-11-14", token:null, upgrading:false,
+    revisions:[
+      {rev:12, at:"2026-11-29 16:20", by:"james.oh", summary:"claims MCP server and claims-review agent", setup:sgwClone(SGW_SETUP_SEED)},
+      {rev:11, at:"2026-11-21 10:05", by:"james.oh", summary:"Rate limit 600 requests per minute", setup:sgwClone(SGW_SETUP_SEED)},
+      {rev:10, at:"2026-11-14 09:30", by:"maya.chen", summary:"Created solix_ai_gateway_prod", setup:sgwClone(SGW_SETUP_SEED)},
+    ],
+    replicas:[
+      sgwMkReplica("sgw-use1-a","us-east-1",12,{heartbeat:"12s ago", lastEvent:"14s ago", buffer:"0%"}),
+      sgwMkReplica("sgw-use1-b","us-east-1",12,{heartbeat:"9s ago",  lastEvent:"21s ago", buffer:"0%"}),
+      sgwMkReplica("sgw-euw1-a","eu-west-1",12,{state:"Disconnected", heartbeat:"14 min ago", lastEvent:"16 min ago", buffer:"38%", gap:"09:12–09:26 · 1,240 events buffered"}),
+    ],
+  }],
   traffic:[],
 };
 const _sgwSubs = new Set();
 const sgwSet = fn => { _sgw = fn(_sgw); _sgwSubs.forEach(f=>f()); };
 const useSgw = () => { const [,f] = useState(0); useEffect(()=>{ const s=()=>f(x=>x+1); _sgwSubs.add(s); return ()=>_sgwSubs.delete(s); },[]); return _sgw; };
-const sgwCfg = s => s.draft || s.applied;
-const sgwEdit = fn => sgwSet(s=>{ const d = sgwClone(s.draft||s.applied); fn(d); return {...s, draft:d, validation:null}; });
+const sgwPrimary = s => s.conns[0];
+const sgwConn = (s, id) => s.conns.find(c=>c.id===id);
+const sgwSetConn = (id, fn) => sgwSet(s=>({...s, conns:s.conns.map(c=>c.id===id?fn(c):c)}));
+const sgwLive = c => c.replicas.filter(r=>r.state!=="Revoked"&&r.state!=="Disconnected");
+const sgwHealth = c => c.replicas.some(r=>r.state==="Disconnected") ? "degraded" : sgwLive(c).length ? "healthy" : "disconnected";
+// Replicas pick up a new revision one by one on their next poll.
+const sgwRollout = (id) => {
+  const c = sgwConn(_sgw, id); if(!c) return;
+  c.replicas.filter(r=>r.state==="Applying").forEach((r,i)=>setTimeout(()=>sgwSetConn(id, c2=>({...c2,
+    replicas:c2.replicas.map(x=>x.id===r.id&&x.state==="Applying"?{...x, state:"Healthy", applied:c2.revision, heartbeat:"just now"}:x)})), 900*(i+1)));
+};
+const sgwSyncPrimary = (id) => { const c = sgwConn(_sgw, id); if(!c || c.id!==sgwPrimary(_sgw).id) return;
+  aigwSet(x=>({...x, settings:{...x.settings, admission:c.setup.controls.admission, quarantine:c.setup.controls.quarantine,
+    failMode:c.setup.controls.offlineAction==="block"?"closed":"open"}}));
+  AI_GATEWAY_META[AI_NATIVE_GW].endpoint = sgwBase(c.setup); AI_GATEWAY_META[AI_NATIVE_GW].env = c.setup.env; };
+const sgwPublish = (id, setup, summary) => {
+  sgwSetConn(id, c=>{ const rev = c.revision+1; return {...c, setup:sgwClone(setup), applied:sgwFromSetup(setup), revision:rev,
+    revisions:[{rev, at:sgwNow(), by:"you", summary, setup:sgwClone(setup)}, ...c.revisions],
+    replicas:c.replicas.map(r=>r.state==="Healthy"?{...r, state:"Applying"}:r)}; });
+  sgwRollout(id); sgwSyncPrimary(id);
+};
 
 // ── agentgateway YAML.
 const sgwYS = v => typeof v==="string" && (v===""||/[:#*{}\[\],&!|>'"%@`]|^\s|\s$/.test(v)) ? JSON.stringify(v) : String(v);
@@ -31731,8 +31789,10 @@ const SgwTrafficPanel = ({onAsset})=>{
   const rows = all.filter(e=>(!fk||e.kind===fk)&&(!fc||e.caller.res===fc)&&(syn||!e.synthetic));
   const count = k => k==="mcp" ? real.filter(e=>e.kind==="mcp"&&e.op.startsWith("tools/call")).length : real.filter(e=>e.kind===k).length;
   const toks = real.filter(e=>e.kind==="llm"&&e.tokens);
+  const gaps = sgwPrimary(s).replicas.filter(r=>r.gap);
   return (
     <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      {gaps.map(r=><AiBanner key={r.id} c={T.rose}><span><b style={{color:T.rose}}>Events missing</b> · {r.id} · {r.gap}. Counts below exclude this window until the replica reconnects.</span></AiBanner>)}
       <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8}}>
         {["llm","mcp","a2a"].map(k=><AiStat key={k} l={`${SGW_KIND[k].l} · ${SGW_KIND[k].unit}`} v={count(k)}/>)}
       </div>
@@ -31779,6 +31839,11 @@ const SgwTrafficPanel = ({onAsset})=>{
             <td style={akgTd}>{e.ms} ms</td>
             <td style={akgTd}>{e.tokens?`${e.tokens.in} / ${e.tokens.out}`:"—"}</td>
           </tr>); })}
+        {!fk&&!fc&&gaps.map(r=>(
+          <tr key={"gap-"+r.id} style={aiTr}>
+            <td colSpan={9} style={{...akgTd,background:`${T.rose}0d`,borderTop:`1px dashed ${T.rose}66`,borderBottom:`1px dashed ${T.rose}66`,color:T.rose,fontWeight:600}}>
+              Gap · {r.gap.split(" · ")[0]} · {r.id} · {r.gap.split(" · ").slice(1).join(" · ")} · not yet received</td>
+          </tr>))}
       </AiTable>
     </div>
   );
@@ -31787,87 +31852,225 @@ const SgwTrafficPanel = ({onAsset})=>{
 
 
 // ═══════════════════════════════════════════════════════════════════════════
-// ADD CONNECTION › SOLIX AI GATEWAY
-// Its own flow, not the generic connector steps: Deploy → Endpoint → Destinations →
-// Controls → Review. The admin answers five questions; routes, backends, listeners and
-// policy placement are generated (sgwFromSetup) and shown as config.yaml on Review.
+// SOLIX AI GATEWAY · SETUP AND MANAGEMENT
+// Add Connection runs Deploy → Endpoint → Destinations → Controls → Review. The same
+// Endpoint, Destinations and Controls screens edit a live connection from Settings ›
+// Connections, where saving publishes a new revision to the replicas.
 // ═══════════════════════════════════════════════════════════════════════════
 const SGW_SETUP_STEPS = ["Deploy","Endpoint","Destinations","Controls","Review"];
 const sgwSlug = v => String(v||"").trim().toLowerCase();
 const sgwSlugOk = v => /^[a-z0-9][a-z0-9-]*$/.test(sgwSlug(v));
-const sgwBase = st => `${st.tls?"https":"http"}://${st.host||"gateway"}${(st.tls&&String(st.port)==="443")||(!st.tls&&String(st.port)==="80")?"":":"+st.port}`;
+const sgwNum = v => /^\d+$/.test(String(v||""));
 const SgwCard = ({title, action, children})=>(
   <div style={{background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:12,padding:"16px 18px"}}>
-    <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}>
+    {(title||action)&&<div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}>
       <span style={{fontSize:11,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:"0.08em",flex:1}}>{title}</span>{action}
-    </div>
+    </div>}
     {children}
   </div>);
-const SgwRow = ({children, last})=><div style={{display:"flex",alignItems:"center",gap:12,padding:"9px 0",borderBottom:last?"none":`1px solid ${T.border}`,fontSize:12.5}}>{children}</div>;
+const SgwRow = ({children, last})=><div style={{display:"flex",alignItems:"center",gap:12,padding:"9px 0",borderBottom:last?"none":`1px solid ${T.border}`,fontSize:12.5,minWidth:0}}>{children}</div>;
 const SgwToggleRow = ({label, on, onChange, last})=>(
   <SgwRow last={last}><span style={{flex:1,color:T.text}}>{label}</span><Toggle on={on} onChange={onChange}/></SgwRow>);
+const SgwKV = ({k, children, last})=>(
+  <SgwRow last={last}><span style={{fontSize:12,color:T.textSub,width:170,flexShrink:0}}>{k}</span><span style={{flex:1,minWidth:0,color:T.text}}>{children}</span></SgwRow>);
+const SgwUrl = ({children})=><span style={{...akgMono,color:T.textSub,wordBreak:"break-all"}}>{children}</span>;
+const SGW_STATE_C = {Healthy:"#10b981", Applying:"#d97706", Upgrading:"#d97706", Disconnected:"#e11d48", Revoked:"#64748b"};
+const SgwDot = ({c})=><span style={{width:8,height:8,borderRadius:"50%",background:c,flexShrink:0,display:"inline-block"}}/>;
+const SgwState = ({s})=><span style={{display:"inline-flex",alignItems:"center",gap:6,fontWeight:600,color:SGW_STATE_C[s]||T.textSub}}><SgwDot c={SGW_STATE_C[s]||T.textMuted}/>{s}</span>;
+const SgwCheck = ({ok, warn, children})=>(
+  <span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:11.5,fontWeight:600,color:ok?(warn?T.amber:"#10b981"):T.rose}}>
+    {ok?(warn?"!":Ic.check(11)):Ic.x(10)}{children}</span>);
+const SgwChoice = ({on, title, sub, onClick})=>(
+  <button onClick={onClick} style={{flex:1,textAlign:"left",padding:"14px 16px",borderRadius:10,cursor:"pointer",fontFamily:"inherit",
+    border:`2px solid ${on?"#ee2424":T.border}`,background:on?"rgba(238,36,36,.05)":T.bgSurface}}>
+    <div style={{display:"flex",alignItems:"center",gap:8}}>
+      <span style={{width:14,height:14,borderRadius:"50%",border:`2px solid ${on?"#ee2424":T.borderLight}`,display:"inline-flex",alignItems:"center",justifyContent:"center"}}>
+        {on&&<span style={{width:6,height:6,borderRadius:"50%",background:"#ee2424"}}/>}</span>
+      <span style={{fontSize:13,fontWeight:700,color:T.text}}>{title}</span></div>
+    <div style={{fontSize:11.5,color:T.textMuted,marginTop:6,lineHeight:1.5}}>{sub}</div>
+  </button>);
+// A credential is a name in the secret store; the gateway resolves it. Solix never reads it.
+const SgwSecretField = ({st, value, onChange, ph})=>{
+  const names = st.placement==="hosted" ? SGW_HOSTED_VAULT : SGW_VAULT;
+  const id = useMemo(()=>"sgw-sec-"+Math.random().toString(36).slice(2,8),[]);
+  return (<div>
+    <input list={id} value={value||""} onChange={e=>onChange(e.target.value.trim())} placeholder={ph||"llm/openai-key"} style={{...ctxFieldStyle(),fontFamily:"'Geist Mono',monospace",fontSize:12}}/>
+    <datalist id={id}>{names.map(n=><option key={n} value={n}/>)}</datalist>
+    {value&&<div style={{marginTop:4}}><SgwCheck ok={sgwSecretFound(st,value)}>{sgwSecretFound(st,value)?`Found in ${sgwStoreLabel(st)}`:`Not found in ${sgwStoreLabel(st)}`}</SgwCheck></div>}
+  </div>);
+};
+const SgwInstall = ({token, region})=>{
+  const [tab, setTab] = useState("k8s");
+  const t = token || "<enrollment-token>";
+  const edg = `https://edg-${region}.solix.com`;
+  return (<div>
+    <div style={{marginBottom:8}}><SegTabs active={tab} onChange={setTab} tabs={[{key:"k8s",label:"Kubernetes"},{key:"vm",label:"VM or container"}]}/></div>
+    <SgwYamlBox maxHeight={180} text={tab==="k8s"
+      ? `helm repo add solix https://charts.solix.com\nhelm install solix-ai-gateway solix/ai-gateway \\\n  --namespace solix --create-namespace \\\n  --set replicas=2 \\\n  --set edg.url=${edg} \\\n  --set edg.enrollmentToken=${t}`
+      : `docker run -d --restart=always --name solix-ai-gateway -p 443:443 \\\n  -e EDG_URL=${edg} \\\n  -e EDG_ENROLLMENT_TOKEN=${t} \\\n  solix/ai-gateway:${SGW_RELEASE.current}`}/>
+  </div>);
+};
+const SgwTokenRow = ({token, onRegenerate})=>{
+  const [show, setShow] = useState(false);
+  if(!token) return <SgwRow last><span style={{flex:1,color:T.textMuted}}>No active enrollment token</span><Btn small onClick={onRegenerate}>Generate token</Btn></SgwRow>;
+  return (<SgwRow last>
+    <span style={{fontSize:12,color:T.textSub,width:120}}>Enrollment token</span>
+    <span style={{...akgMono,flex:1}}>{show?token.value:"egt_••••••••••••••••"}</span>
+    <span style={{fontSize:11.5,color:T.textMuted}}>Expires {token.expires}</span>
+    <Btn small ghost onClick={()=>setShow(v=>!v)}>{show?"Hide":"Show"}</Btn>
+    <Btn small ghost icon={Ic.copy(11)} onClick={()=>{ try{ navigator.clipboard.writeText(token.value); }catch(e){} }}>Copy</Btn>
+    <Btn small ghost onClick={onRegenerate}>Regenerate</Btn>
+  </SgwRow>);
+};
+const SgwRequirements = ({region})=>(<>
+  <SgwKV k="Outbound from gateway"><SgwUrl>edg-{region}.solix.com:443 (HTTPS)</SgwUrl></SgwKV>
+  <SgwKV k="Inbound from Solix">None</SgwKV>
+  <SgwKV k="Load balancer and DNS" last>Yours, in front of the replicas</SgwKV>
+</>);
+const SgwReplicaTable = ({replicas, rev, onRevoke, compact})=>(
+  <AiTable cols={["Replica","Region","Version","Identity",...(compact?[]:["Revision"]),"State","Heartbeat",...(compact?[]:["Buffer","Gap"]),...(onRevoke?[""]:[])]} empty={replicas.length?null:"No replicas enrolled"}>
+    {replicas.map(r=>(
+      <tr key={r.id} style={aiTr}>
+        <td style={akgTd}><span style={akgMono}>{r.id}</span></td><td style={akgTd}>{r.region}</td><td style={akgTd}>{r.version}</td>
+        <td style={akgTd}>{r.state==="Revoked"?"Revoked":r.identity}</td>
+        {!compact&&<td style={akgTd}>{r.applied?`r${r.applied}`:"—"}{rev&&r.applied&&r.applied<rev&&r.state!=="Applying"&&r.state!=="Revoked"?<div style={{fontSize:11,color:T.amber}}>Behind r{rev}</div>:null}</td>}
+        <td style={akgTd}><SgwState s={r.state}/></td><td style={akgTd}>{r.heartbeat}</td>
+        {!compact&&<><td style={akgTd}>{r.buffer}</td><td style={akgTd}>{r.gap||"—"}</td></>}
+        {onRevoke&&<td style={{...akgTd,textAlign:"right"}}>{r.state!=="Revoked"&&<Btn small ghost onClick={()=>onRevoke(r)}>Revoke</Btn>}</td>}
+      </tr>))}
+  </AiTable>);
 
-const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
-  const nav = useNav();
-  const [cur, setCur] = useState(0);
-  const [st, setSt] = useState(()=>sgwClone({...SGW_SETUP_SEED, name:""}));
-  const [checking, setChecking] = useState(false);
-  const [showToken, setShowToken] = useState(false);
-  const [installTab, setInstallTab] = useState("helm");
-  const [adding, setAdding] = useState(null); // "model" | "server" | "agent"
+// ── Checks run on the replicas, inside the customer's network (or in Solix for hosted).
+const sgwDestList = st => [
+  ...st.models.map(m=>({id:`llm/${m.name}`, kind:"llm", name:m.name, target:sgwProv(m.provider).l+(m.region?` · ${m.region}`:""), internal:false, secret:m.apiKey||null})),
+  ...st.servers.map(s=>({id:`mcp/${s.name}`, kind:"mcp", name:s.name, target:s.url, internal:sgwIsInternal(s.url), secret:s.auth==="passthrough"?null:s.auth})),
+  ...st.agents.map(a=>({id:`a2a/${a.name}`, kind:"a2a", name:a.name, target:a.url, internal:sgwIsInternal(a.url), secret:null})),
+];
+const sgwCheckFrom = (st, replicas) => st.placement==="hosted" ? [`solix-${st.region}`] : replicas.filter(r=>r.state==="Healthy"||r.state==="Applying").map(r=>r.id);
+const sgwRunChecks = (st, replicas) => {
+  const from = sgwCheckFrom(st, replicas); const out = {};
+  sgwDestList(st).forEach(d=>{
+    let reach = true, detail = `Reachable from ${from.join(", ")}`;
+    if(!from.length){ reach = false; detail = "No connected replica to check from"; }
+    else if(st.placement==="hosted" && d.internal){ reach = false; detail = "Private address · not reachable from Solix-hosted"; }
+    else if(/unreachable|invalid|example\./.test(d.target)){ reach = false; detail = "Connection refused"; }
+    const sOk = d.secret ? sgwSecretFound(st, d.secret) : true;
+    out[d.id] = {reach, detail, secretOk:sOk, secret:d.secret ? (sOk?`Found in ${sgwStoreLabel(st)}`:`${d.secret} not found in ${sgwStoreLabel(st)}`) : null};
+  });
+  return out;
+};
+const sgwChecksOk = (st, checks) => !!checks && sgwDestList(st).every(d=>checks[d.id] && checks[d.id].reach && checks[d.id].secretOk);
+const sgwReadiness = (st, replicas, checks) => {
+  const hosted = st.placement==="hosted"; const live = replicas.filter(r=>r.state==="Healthy"||r.state==="Applying");
+  const dl = sgwDestList(st); const c = checks||{};
+  return [
+    hosted ? {l:"Solix-hosted replicas", ok:true, d:`2 replicas · ${st.region}`}
+      : {l:"Replicas enrolled", ok:live.length>0, warn:live.length===1, d:live.length?`${live.length} replica${live.length===1?" · no failover":"s"}`:"None"},
+    {l:"Outbound connection to EDG", ok:hosted||live.length>0, d:hosted?"Managed by Solix":`edg-${st.region}.solix.com:443`},
+    {l:"Gateway URL responds", ok:!!sgwHost(st), d:`${sgwBase(st)}/healthz`},
+    {l:"TLS certificate", ok:hosted||st.tlsMode!=="gateway"||sgwSecretFound(st,st.tlsSecret), warn:!hosted&&st.tlsMode==="none",
+      d:hosted?"Managed by Solix":st.tlsMode==="lb"?"Ends at your load balancer":st.tlsMode==="none"?"None · traffic is unencrypted":st.tlsSecret},
+    {l:"Identity provider keys", ok:!st.idp.required||/^https:\/\//.test(st.idp.jwks), warn:!st.idp.required, d:st.idp.required?st.idp.jwks:"Not required · calls are unattributed"},
+    {l:"Secrets found", ok:!!checks&&dl.every(x=>!c[x.id]||c[x.id].secretOk), d:checks?`${dl.filter(x=>x.secret).length} in ${sgwStoreLabel(st)}`:"Not checked"},
+    {l:"Destinations reachable", ok:sgwChecksOk(st,checks), d:checks?`${dl.length} checked`:"Not checked"},
+  ];
+};
+
+// ── Step: Deploy (setup only).
+const SgwDeployStep = ({st, set, replicas, token, onRegenerate, checking, onCheck, nameTaken})=>(<>
+  <SgwCard title="Connection">
+    <SgwGrid cols={3}>
+      <SLField label="Name">{sgwIn(st.name, v=>set({name:v}), "solix_ai_gateway_prod", true)}</SLField>
+      <SLField label="Environment"><SLSelect value={st.env} onChange={e=>set({env:e.target.value})} options={["Production","Staging","Development"]}/></SLField>
+      <SLField label="Region"><SLSelect value={st.region} onChange={e=>set({region:e.target.value})} options={SGW_REGIONS}/></SLField>
+    </SgwGrid>
+    {nameTaken&&<div style={{fontSize:11.5,color:T.rose}}>A connection with this name exists</div>}
+  </SgwCard>
+  <SgwCard title="Where it runs">
+    <div style={{display:"flex",gap:12}}>
+      <SgwChoice on={st.placement==="network"} onClick={()=>set({placement:"network"})} title="Your network · Solix-managed"
+        sub="Reaches internal MCP servers and agents. Traffic stays in your network. One install; Solix manages it."/>
+      <SgwChoice on={st.placement==="hosted"} onClick={()=>set({placement:"hosted"})} title="Solix-hosted"
+        sub="No install. Public LLM providers and public MCP servers only."/>
+    </div>
+  </SgwCard>
+  {st.placement==="network" ? <>
+    <SgwCard title="Enrollment">
+      <SgwTokenRow token={token} onRegenerate={onRegenerate}/>
+    </SgwCard>
+    <SgwCard title="Network requirements"><SgwRequirements region={st.region}/></SgwCard>
+    <SgwCard title="Install"><SgwInstall token={token&&token.value} region={st.region}/></SgwCard>
+    <SgwCard title="Replicas" action={<Btn small onClick={onCheck} disabled={checking||!token}>{checking?"Checking…":replicas.length?"Check again":"Check for replicas"}</Btn>}>
+      {replicas.length===0
+        ? <div style={{fontSize:12.5,color:T.textMuted}}>{checking?"Waiting for replicas to enroll…":"No replicas enrolled"}</div>
+        : <SgwReplicaTable replicas={replicas} compact/>}
+      {replicas.length===1&&<div style={{fontSize:11.5,color:T.amber,marginTop:8}}>One replica · no failover. Run at least two.</div>}
+    </SgwCard>
+  </> : <SgwCard title="Solix-hosted">
+    <SgwKV k="Gateway URL"><SgwUrl>{sgwBase(st)}</SgwUrl></SgwKV>
+    <SgwKV k="Replicas">2 · {st.region} · managed by Solix</SgwKV>
+    <SgwKV k="Upgrades" last>Managed by Solix</SgwKV>
+  </SgwCard>}
+</>);
+
+// ── Step: Endpoint.
+const SgwEndpointStep = ({st, set})=>{
+  const idp = patch => set({idp:{...st.idp, ...patch}});
+  return (<>
+    {st.placement==="network" ? <SgwCard title="Where agents connect">
+      <SgwGrid cols={3}>
+        <div style={{gridColumn:"span 2"}}><SLField label="Hostname">{sgwIn(st.host, v=>set({host:v.trim()}), "agents.corp.local", true)}</SLField></div>
+        <SLField label="Port">{sgwIn(st.port, v=>set({port:v.replace(/[^0-9]/g,"")}), "443", true)}</SLField>
+      </SgwGrid>
+      <SgwGrid>
+        <SLField label="TLS"><SLSelect value={st.tlsMode} onChange={e=>set({tlsMode:e.target.value})} options={[{v:"gateway",l:"Certificate on the gateway"},{v:"lb",l:"Ends at your load balancer"},{v:"none",l:"None (HTTP)"}]}/></SLField>
+        {st.tlsMode==="gateway"&&<SLField label="Certificate"><SgwSecretField st={st} value={st.tlsSecret} onChange={v=>set({tlsSecret:v})} ph="tls/agents-corp-local"/></SLField>}
+      </SgwGrid>
+      <SgwKV k="Gateway URL" last><SgwUrl>{sgwBase(st)}</SgwUrl></SgwKV>
+    </SgwCard> : <SgwCard title="Where agents connect">
+      <SgwKV k="Gateway URL"><SgwUrl>{sgwBase(st)}</SgwUrl></SgwKV>
+      <SgwKV k="TLS" last>Managed by Solix</SgwKV>
+    </SgwCard>}
+    <SgwCard title="Secret store">
+      {st.placement==="network" ? <SgwGrid>
+        <SLField label="Store"><SLSelect value={st.secretStore.provider} onChange={e=>set({secretStore:{...st.secretStore, provider:e.target.value}})} options={SGW_STORES}/></SLField>
+        <SLField label="Path prefix">{sgwIn(st.secretStore.prefix, v=>set({secretStore:{...st.secretStore, prefix:v}}), "solix/ai-gateway/", true)}</SLField>
+      </SgwGrid> : <SgwKV k="Store">Solix vault</SgwKV>}
+      <SgwKV k="Example reference"><SgwUrl>{sgwSecretRef(st,"llm/openai-key")}</SgwUrl></SgwKV>
+      <SgwKV k="Secret values" last>{st.placement==="network"?"Read by the gateway in your network · never sent to Solix":"Encrypted in the Solix vault"}</SgwKV>
+    </SgwCard>
+    <SgwCard title="Agent identity">
+      <SgwToggleRow label="Require a workload token on every call" on={st.idp.required} onChange={()=>idp({required:!st.idp.required})} last={!st.idp.required}/>
+      {st.idp.required ? <div style={{marginTop:12}}>
+        <SgwGrid>
+          <SLField label="Issuer">{sgwIn(st.idp.issuer, v=>idp({issuer:v}), "https://idp.corp.local", true)}</SLField>
+          <SLField label="Audience">{sgwIn(st.idp.audience, v=>idp({audience:v}), "solix-ai-gateway", true)}</SLField>
+        </SgwGrid>
+        <SLField label="JWKS URL">{sgwIn(st.idp.jwks, v=>idp({jwks:v}), "https://idp.corp.local/.well-known/jwks.json", true)}</SLField>
+      </div> : <div style={{fontSize:11.5,color:T.amber,marginTop:8}}>Calls will be unattributed: no agent can be identified</div>}
+    </SgwCard>
+  </>);
+};
+const sgwEndpointOk = st => (st.placement==="hosted" || (!!st.host && sgwNum(st.port) && (st.tlsMode!=="gateway" || !!st.tlsSecret) && (!!st.secretStore.prefix)))
+  && (!st.idp.required || (!!st.idp.issuer.trim() && !!st.idp.audience.trim() && /^https:\/\//.test(st.idp.jwks)));
+
+// ── Step: Destinations.
+const SgwDestinationsStep = ({st, set, checks, checking, onCheck, from})=>{
+  const [adding, setAdding] = useState(null);
   const [form, setForm] = useState({});
-  const [yamlOpen, setYamlOpen] = useState(false);
-  const [test, setTest] = useState({ep:"", principal:"wl-claims-dev", out:null});
-  const [created, setCreated] = useState(false);
-  const token = useMemo(()=>"egt_"+Math.random().toString(36).slice(2,10)+Math.random().toString(36).slice(2,10),[]);
-  const up = patch => setSt(x=>({...x, ...patch}));
-  const upIdp = patch => setSt(x=>({...x, idp:{...x.idp, ...patch}}));
-  const upCtl = patch => setSt(x=>({...x, controls:{...x.controls, ...patch}}));
-  const base = sgwBase(st);
-  const cfg = sgwFromSetup(st);
-  const eps = sgwEndpoints(cfg);
-
-  const checkReplicas = () => { setChecking(true);
-    setTimeout(()=>{ const p = sgwSlug(st.env).slice(0,4)||"prod";
-      up({replicas:[{id:`sgw-${p}-a`, region:st.region, version:"1.0.0", heartbeat:"just now"},{id:`sgw-${p}-b`, region:st.region, version:"1.0.0", heartbeat:"just now"}]});
-      setChecking(false); }, 1400); };
-
-  const valid = [
-    st.name.trim().length>=2 && st.replicas.length>0,
-    !!st.host.trim() && /^\d+$/.test(String(st.port)) && (!st.idp.required || (st.idp.issuer.trim() && st.idp.audience.trim() && st.idp.jwks.trim())),
-    st.models.length+st.servers.length+st.agents.length>0,
-    !st.controls.rateLimit || /^\d+$/.test(String(st.controls.rateLimit)),
-    true,
-  ];
-  const blockMsg = [
-    !st.name.trim() ? "Enter a connection name" : "Check for replicas",
-    "Complete the endpoint",
-    "Add at least one destination",
-    "Rate limit must be a number",
-    "",
-  ];
-  const next = () => cur<4 ? setCur(cur+1) : create();
-  const create = () => {
-    sgwSet(x=>{ const rev = x.revision+1; return {...x, revision:rev, applied:sgwClone(cfg), draft:null, validation:null,
-      revisions:[{rev, at:"2026-12-01 "+new Date().toTimeString().slice(0,5), by:"you", summary:`Created ${st.name}`, cfg:sgwClone(cfg)}, ...x.revisions],
-      replicas:st.replicas.map(r=>({id:r.id, region:r.region, desired:rev, applied:rev, state:"Applied", heartbeat:r.heartbeat, lastEvent:"—", gap:null}))}; });
-    aigwSet(x=>({...x, settings:{...x.settings, admission:st.controls.admission, quarantine:st.controls.quarantine, failMode:st.controls.failMode}}));
-    AI_GATEWAY_META[AI_NATIVE_GW].endpoint = base; AI_GATEWAY_META[AI_NATIVE_GW].env = st.env;
-    setCreated(true);
-  };
-
-  // Destinations: add forms.
-  const openAdd = kind => { setAdding(kind); setForm(kind==="model" ? {provider:"openAI", name:"", apiKey:"", region:""} : kind==="server" ? {name:"", url:"", transport:"mcp", auth:"passthrough"} : {name:"", url:""}); };
   const fUp = k => v => setForm(f=>({...f,[k]:v}));
+  const openAdd = kind => { setAdding(kind); setForm(kind==="model" ? {provider:"openAI", name:"", apiKey:"", region:""} : kind==="server" ? {name:"", url:"", transport:"mcp", auth:"passthrough"} : {name:"", url:""}); };
+  const hosted = st.placement==="hosted";
   const formErr = adding==="model" ? (!form.name?.trim() ? "Enter a model" : st.models.some(m=>m.name===form.name.trim()) ? "Already added"
-        : sgwProv(form.provider).key && !form.apiKey ? "Select an API key" : sgwProv(form.provider).region && !form.region ? "Enter a region" : null)
-    : adding==="server" ? (!sgwSlugOk(form.name) ? "Lowercase letters, numbers and dashes" : st.servers.some(s=>s.name===sgwSlug(form.name)) ? "Already added" : !/^https?:\/\//.test(form.url||"") ? "Enter the server URL" : null)
-    : adding==="agent" ? (!sgwSlugOk(form.name) ? "Lowercase letters, numbers and dashes" : st.agents.some(a=>a.name===sgwSlug(form.name)) ? "Already added" : !/^https?:\/\//.test(form.url||"") ? "Enter the agent URL" : null)
+        : sgwProv(form.provider).key && !form.apiKey ? "Enter the API key secret" : sgwProv(form.provider).region && !form.region ? "Enter a region" : null)
+    : adding==="server" ? (!sgwSlugOk(form.name) ? "Name: lowercase letters, numbers, dashes" : st.servers.some(s=>s.name===sgwSlug(form.name)) ? "Already added"
+        : !/^https?:\/\/\S+/.test(form.url||"") ? "Enter the server URL" : form.auth!=="passthrough" && !form.auth ? "Enter the credential secret" : null)
+    : adding==="agent" ? (!sgwSlugOk(form.name) ? "Name: lowercase letters, numbers, dashes" : st.agents.some(a=>a.name===sgwSlug(form.name)) ? "Already added" : !/^https?:\/\/\S+/.test(form.url||"") ? "Enter the agent URL" : null)
     : null;
   const saveAdd = () => {
-    if(adding==="model") up({models:[...st.models, {name:form.name.trim(), provider:form.provider, apiKey:sgwProv(form.provider).key?form.apiKey:"", region:sgwProv(form.provider).region?form.region:""}]});
-    if(adding==="server") up({servers:[...st.servers, {name:sgwSlug(form.name), url:form.url.trim(), transport:form.transport, auth:form.auth}]});
-    if(adding==="agent") up({agents:[...st.agents, {name:sgwSlug(form.name), url:form.url.trim()}]});
+    if(adding==="model") set({models:[...st.models, {name:form.name.trim(), provider:form.provider, apiKey:sgwProv(form.provider).key?form.apiKey:"", region:sgwProv(form.provider).region?form.region:""}]});
+    if(adding==="server") set({servers:[...st.servers, {name:sgwSlug(form.name), url:form.url.trim(), transport:form.transport, auth:form.auth}]});
+    if(adding==="agent") set({agents:[...st.agents, {name:sgwSlug(form.name), url:form.url.trim()}]});
     setAdding(null);
   };
   const addForm = kind => adding!==kind ? null : (
@@ -31876,45 +32079,189 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
         <SLField label="Provider"><SLSelect value={form.provider} onChange={e=>fUp("provider")(e.target.value)} options={SGW_PROVIDERS}/></SLField>
         <SLField label="Model">{sgwIn(form.name, fUp("name"), "gpt-4o", true)}</SLField>
         {sgwProv(form.provider).key
-          ? <SLField label="API key"><SLSelect value={form.apiKey} onChange={e=>fUp("apiKey")(e.target.value)} placeholder="Select secret" options={SGW_SECRETS.filter(x=>x.startsWith("secret://llm/"))}/></SLField>
+          ? <SLField label="API key"><SgwSecretField st={st} value={form.apiKey} onChange={fUp("apiKey")} ph="llm/openai-key"/></SLField>
           : <SLField label="Region">{sgwIn(form.region, fUp("region"), "us-east-1", true)}</SLField>}
       </SgwGrid>}
       {kind==="server"&&<SgwGrid>
         <SLField label="Name">{sgwIn(form.name, fUp("name"), "jira", true)}</SLField>
         <SLField label="Server URL">{sgwIn(form.url, fUp("url"), "https://jira-mcp.corp.local/mcp", true)}</SLField>
         <SLField label="Transport"><SLSelect value={form.transport} onChange={e=>fUp("transport")(e.target.value)} options={[{v:"mcp",l:"Streamable HTTP"},{v:"sse",l:"SSE"}]}/></SLField>
-        <SLField label="Credentials"><SLSelect value={form.auth} onChange={e=>fUp("auth")(e.target.value)} options={[{v:"passthrough",l:"Caller's token"},...SGW_SECRETS.filter(x=>x.startsWith("secret://mcp/")).map(x=>({v:x,l:x}))]}/></SLField>
+        <SLField label="Credentials"><SLSelect value={form.auth==="passthrough"?"passthrough":"secret"} onChange={e=>fUp("auth")(e.target.value==="passthrough"?"passthrough":"")} options={[{v:"passthrough",l:"Caller's token"},{v:"secret",l:"Service secret"}]}/></SLField>
+        {form.auth!=="passthrough"&&<div style={{gridColumn:"1 / -1"}}><SLField label="Secret"><SgwSecretField st={st} value={form.auth} onChange={fUp("auth")} ph="mcp/jira-token"/></SLField></div>}
       </SgwGrid>}
       {kind==="agent"&&<SgwGrid>
         <SLField label="Name">{sgwIn(form.name, fUp("name"), "claims-review", true)}</SLField>
         <SLField label="Agent URL">{sgwIn(form.url, fUp("url"), "https://claims-review.corp.local", true)}</SLField>
       </SgwGrid>}
+      {(kind==="server"||kind==="agent")&&hosted&&sgwIsInternal(form.url)&&<div style={{fontSize:11.5,color:T.rose,marginBottom:8}}>Private address · not reachable from Solix-hosted</div>}
       <div style={{display:"flex",gap:8,alignItems:"center",paddingBottom:10}}>
         <Btn small variant="primary" disabled={!!formErr} title={formErr||undefined} onClick={saveAdd}>Add</Btn>
         <Btn small ghost onClick={()=>setAdding(null)}>Cancel</Btn>
         {formErr&&<span style={{fontSize:11.5,color:T.textMuted}}>{formErr}</span>}
       </div>
     </div>);
-  const nameCol = (name, sub) => <div style={{width:250,minWidth:0}}><div style={{...akgMono,color:T.text}}>{name}</div><div style={{fontSize:11,color:T.textMuted,marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={sub}>{sub}</div></div>;
-  const RemoveBtn = ({onClick, label})=><SgwIconBtn icon={Ic.trash(13)} title={`Remove ${label}`} onClick={onClick}/>;
-  const Url = ({children})=><span style={{...akgMono,color:T.textSub}}>{children}</span>;
+  const base = sgwBase(st);
+  const nameCol = (name, sub, internal) => <div style={{width:250,minWidth:0}}>
+    <div style={{display:"flex",alignItems:"center",gap:6}}><span style={{...akgMono,color:T.text}}>{name}</span>
+      {internal!==undefined&&<span style={{fontSize:9.5,fontWeight:700,color:T.textMuted,border:`1px solid ${T.border}`,borderRadius:3,padding:"0 4px",textTransform:"uppercase"}}>{internal?"Internal":"Public"}</span>}</div>
+    <div style={{fontSize:11,color:T.textMuted,marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={sub}>{sub}</div></div>;
+  const result = id => { const c = checks&&checks[id]; if(!c) return <span style={{width:150,fontSize:11.5,color:T.textMuted}}>Not checked</span>;
+    return <span style={{width:150,display:"flex",flexDirection:"column",gap:2}}>
+      <SgwCheck ok={c.reach}>{c.reach?"Reachable":"Unreachable"}</SgwCheck>
+      {c.secret&&<SgwCheck ok={c.secretOk}>{c.secretOk?"Secret found":"Secret missing"}</SgwCheck>}</span>; };
+  const failures = checks ? sgwDestList(st).filter(d=>checks[d.id]&&(!checks[d.id].reach||!checks[d.id].secretOk)) : [];
+  const del = (k, item) => set({[k]:st[k].filter(x=>x!==item)});
+  return (<>
+    <SgwCard title="Check from the gateway" action={<Btn small variant={checks?undefined:"primary"} onClick={onCheck} disabled={checking||!from.length}>{checking?"Checking…":checks?"Check again":"Run check"}</Btn>}>
+      <SgwKV k="Runs from" last={!checks}>{from.length?from.join(", "):"No connected replica"}</SgwKV>
+      {checks&&<SgwKV k="Result" last>{failures.length
+        ? <span style={{color:T.rose,fontWeight:600}}>{failures.length} failed · {failures.map(f=>checks[f.id].reach?checks[f.id].secret:`${f.name}: ${checks[f.id].detail}`).join(" · ")}</span>
+        : <span style={{color:"#10b981",fontWeight:600}}>All {sgwDestList(st).length} destinations reachable · secrets found</span>}</SgwKV>}
+    </SgwCard>
+    <SgwCard title={`LLM models · ${st.models.length}`} action={<Btn small ghost icon={Ic.plus(11)} onClick={()=>openAdd("model")}>Add model</Btn>}>
+      {st.models.length===0&&adding!=="model"&&<div style={{fontSize:12.5,color:T.textMuted}}>No models</div>}
+      {st.models.map((m,i)=>(<SgwRow key={m.name} last={i===st.models.length-1}>
+        <SgwKindPill k="llm"/>{nameCol(m.name, sgwProv(m.provider).l)}
+        <span style={{flex:1,minWidth:0}}><SgwUrl>{m.apiKey?sgwSecretRef(st,m.apiKey):`Cloud identity · ${m.region}`}</SgwUrl></span>
+        {result(`llm/${m.name}`)}
+        <SgwIconBtn icon={Ic.trash(13)} title={`Remove ${m.name}`} onClick={()=>del("models",m)}/></SgwRow>))}
+      {st.models.length>0&&<div style={{fontSize:11.5,color:T.textMuted,marginTop:8}}>Agents call <SgwUrl>{base}/v1</SgwUrl> and name the model in the request</div>}
+      {addForm("model")}
+    </SgwCard>
+    <SgwCard title={`MCP servers · ${st.servers.length}`} action={<Btn small ghost icon={Ic.plus(11)} onClick={()=>openAdd("server")}>Add server</Btn>}>
+      {st.servers.length===0&&adding!=="server"&&<div style={{fontSize:12.5,color:T.textMuted}}>No servers</div>}
+      {st.servers.map((s,i)=>(<SgwRow key={s.name} last={i===st.servers.length-1}>
+        <SgwKindPill k="mcp"/>{nameCol(s.name, `→ ${s.url.replace(/^https?:\/\//,"")} · ${s.auth==="passthrough"?"Caller's token":sgwSecretRef(st,s.auth)}`, sgwIsInternal(s.url))}
+        <span style={{flex:1,minWidth:0}}><SgwUrl>{base}/mcp/{s.name}</SgwUrl></span>
+        {result(`mcp/${s.name}`)}
+        <SgwIconBtn icon={Ic.trash(13)} title={`Remove ${s.name}`} onClick={()=>del("servers",s)}/></SgwRow>))}
+      {addForm("server")}
+    </SgwCard>
+    <SgwCard title={`Agents (A2A) · ${st.agents.length}`} action={<Btn small ghost icon={Ic.plus(11)} onClick={()=>openAdd("agent")}>Add agent</Btn>}>
+      {st.agents.length===0&&adding!=="agent"&&<div style={{fontSize:12.5,color:T.textMuted}}>No agents</div>}
+      {st.agents.map((a,i)=>(<SgwRow key={a.name} last={i===st.agents.length-1}>
+        <SgwKindPill k="a2a"/>{nameCol(a.name, `→ ${a.url.replace(/^https?:\/\//,"")}`, sgwIsInternal(a.url))}
+        <span style={{flex:1,minWidth:0}}><SgwUrl>{base}/a2a/{a.name}</SgwUrl></span>
+        {result(`a2a/${a.name}`)}
+        <SgwIconBtn icon={Ic.trash(13)} title={`Remove ${a.name}`} onClick={()=>del("agents",a)}/></SgwRow>))}
+      {addForm("agent")}
+    </SgwCard>
+  </>);
+};
 
-  const runTest = () => { const ep = eps.find(e=>e.id===test.ep) || eps[0]; if(!ep) return;
-    const caller = ep.auth ? sgwResolveCaller(test.principal) : {res:"unattributed", principal:"(no token required)"};
-    setTest(t=>({...t, ep:ep.id, out:{ep, caller}})); };
+// ── Step: Controls.
+const SgwControlsStep = ({st, set})=>{
+  const c = st.controls; const ctl = patch => set({controls:{...c, ...patch}});
+  const numIn = (k, ph) => <div style={{width:110}}>{sgwIn(c[k], v=>ctl({[k]:v.replace(/[^0-9]/g,"")}), ph, true)}</div>;
+  return (<>
+    <SgwCard title="Gateway controls">
+      <SgwToggleRow label="Only route agents approved in EDG" on={c.admission} onChange={()=>ctl({admission:!c.admission})}/>
+      <SgwToggleRow label="Quarantine an MCP tool when its schema changes" on={c.quarantine} onChange={()=>ctl({quarantine:!c.quarantine})}/>
+      <SgwToggleRow label="Block personal data in LLM prompts" on={c.promptGuard} onChange={()=>ctl({promptGuard:!c.promptGuard})}/>
+      <SgwRow last><span style={{flex:1,color:T.text}}>Requests per minute per agent</span>{numIn("rateLimit","No limit")}</SgwRow>
+    </SgwCard>
+    <SgwCard title="If EDG is unreachable">
+      <SgwRow><span style={{flex:1,color:T.text}}>Keep running on the last configuration for (hours)</span>{numIn("offlineHours","24")}</SgwRow>
+      <SgwRow><span style={{flex:1,color:T.text}}>After that</span><div style={{width:220}}><SLSelect value={c.offlineAction} onChange={e=>ctl({offlineAction:e.target.value})} options={[{v:"block",l:"Block calls"},{v:"allow",l:"Allow and log"}]}/></div></SgwRow>
+      <SgwRow><span style={{flex:1,color:T.text}}>Buffer events for (hours)</span>{numIn("bufferHours","1")}</SgwRow>
+      <SgwRow last><span style={{flex:1,color:T.text}}>When the buffer is full</span><div style={{width:220}}><SLSelect value={c.bufferFull} onChange={e=>ctl({bufferFull:e.target.value})} options={[{v:"route",l:"Keep routing · record the gap"},{v:"block",l:"Block calls"}]}/></div></SgwRow>
+    </SgwCard>
+    <SgwCard title="Configuration updates">
+      <SgwRow last={st.placement==="hosted"}><span style={{flex:1,color:T.text}}>Check EDG for changes every</span><div style={{width:220}}><SLSelect value={c.pollSeconds} onChange={e=>ctl({pollSeconds:e.target.value})} options={["5","15","30","60"].map(v=>({v,l:`${v} seconds`}))}/></div></SgwRow>
+      <SgwKV k="Revocation takes effect" last={st.placement==="hosted"}>Within {c.pollSeconds} seconds</SgwKV>
+      {st.placement==="network"&&<>
+        <SgwRow><span style={{flex:1,color:T.text}}>Gateway upgrades</span><div style={{width:220}}><SLSelect value={st.upgrades.mode} onChange={e=>set({upgrades:{...st.upgrades, mode:e.target.value}})} options={[{v:"auto",l:"Automatic · rolling"},{v:"approve",l:"Approve each version"}]}/></div></SgwRow>
+        <SgwRow last><span style={{flex:1,color:T.text}}>Maintenance window</span><div style={{width:220}}><SLSelect value={st.upgrades.window} onChange={e=>set({upgrades:{...st.upgrades, window:e.target.value}})} options={SGW_WINDOWS}/></div></SgwRow>
+      </>}
+    </SgwCard>
+    <SgwCard title="From the Policies section">
+      {AIGW_RULES.filter(r=>r.policy).map((r,i,a)=>(<SgwRow key={r.id} last={i===a.length-1}>
+        <AiActPill a={r.action}/><span style={{flex:1,color:T.text}}>{r.name}</span><span style={{fontSize:11.5,color:T.textMuted}}>{aiRuleSource(r)}</span></SgwRow>))}
+    </SgwCard>
+  </>);
+};
+const sgwControlsOk = st => ["offlineHours","bufferHours"].every(k=>sgwNum(st.controls[k])) && (!st.controls.rateLimit || sgwNum(st.controls.rateLimit));
 
-  const railItem = (label, i, state) => { // state: done | on | todo
-    const click = i<0 ? ()=>onBackTo(i+2) : (i<=cur||valid.slice(0,i).every(Boolean)) && !created ? ()=>setCur(i) : null;
-    return (
-      <button key={label} onClick={click||undefined} disabled={!click}
-        style={{display:"flex",alignItems:"center",gap:9,width:"100%",padding:"9px 11px",borderRadius:8,background:state==="on"?T.bgSurface:"transparent",border:`1px solid ${state==="on"?T.border:"transparent"}`,
-          color:state==="on"?T.text:click?T.textSub:T.textMuted,fontSize:12.5,fontWeight:state==="on"?600:400,cursor:click?"pointer":"default",textAlign:"left",fontFamily:"inherit"}}>
-        <span style={{width:8,height:8,borderRadius:"50%",flexShrink:0,background:state==="done"?"#ee2424":T.borderLight}}/>{label}
-      </button>); };
+// ── Endpoints list and a test request sent from a replica.
+const SgwEndpointList = ({st})=>{ const eps = sgwEndpoints(sgwFromSetup(st)); const base = sgwBase(st);
+  return eps.map((e,i)=>(<SgwRow key={e.id} last={i===eps.length-1}><SgwKindPill k={e.kind}/>
+    <span style={{...akgMono,width:220,flexShrink:0}}>{e.kind==="llm"?e.target:e.id.replace(/^(mcp|a2a)-/,"")}</span><SgwUrl>{base}{e.path}</SgwUrl></SgwRow>)); };
+const SgwTestCard = ({st, from})=>{
+  const eps = sgwEndpoints(sgwFromSetup(st));
+  const [ep, setEp] = useState(""); const [p, setP] = useState("wl-claims-dev"); const [out, setOut] = useState(null);
+  const principals = [...new Set(Object.values(AGENT_DEPLOYMENTS).flat().map(d=>d.principal).filter(x=>x&&x!=="—")),"svc-etl-scripts"];
+  const send = () => { const e = eps.find(x=>x.id===ep)||eps[0]; if(!e) return;
+    const caller = e.auth ? sgwResolveCaller(p) : {res:"unattributed", principal:"(no token required)"};
+    setOut({e, caller, via:from[0]||"—"}); };
+  return (<SgwCard title="Test request">
+    <SgwGrid cols={3}>
+      <SLField label="Endpoint"><SLSelect value={ep||eps[0]?.id||""} onChange={x=>{setEp(x.target.value);setOut(null);}} options={eps.map(e=>({v:e.id,l:`${SGW_KIND[e.kind].l} · ${e.kind==="llm"?e.target:e.id.replace(/^(mcp|a2a)-/,"")}`}))}/></SLField>
+      <SLField label="Workload token"><SLSelect value={p} onChange={x=>{setP(x.target.value);setOut(null);}} options={principals.map(x=>({v:x,l:x})).concat([{v:"__invalid",l:"Expired token"}])}/></SLField>
+      <div style={{display:"flex",alignItems:"flex-end",paddingBottom:14}}><Btn onClick={send} disabled={!eps.length||!from.length}>Send</Btn></div>
+    </SgwGrid>
+    {out&&<SgwRow last><SgwKindPill k={out.e.kind}/><SgwCallerPill res={out.caller.res}/>
+      <span style={{flex:1,color:T.textSub}}>{out.caller.res==="verified"?`${out.caller.agent} · ${out.caller.deployment}`:out.caller.why||out.caller.principal} · sent from {out.via}</span>
+      <span style={{fontWeight:600,color:out.caller.res==="denied"?T.rose:T.green}}>{out.caller.res==="denied"?"401 · rejected before upstream":"200 · success"}</span></SgwRow>}
+  </SgwCard>);
+};
 
+// ── Add Connection flow.
+const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
+  const nav = useNav();
+  const sg = useSgw();
+  const [cur, setCur] = useState(0);
+  const [st, setSt] = useState(()=>({...sgwClone(SGW_SETUP_SEED), name:"", host:"", tlsSecret:""}));
+  const [replicas, setReplicas] = useState([]);
+  const [token, setToken] = useState(()=>sgwNewToken());
+  const [checking, setChecking] = useState(false);
+  const [checks, setChecks] = useState(null);
+  const [dChecking, setDChecking] = useState(false);
+  const [yamlOpen, setYamlOpen] = useState(false);
+  const [createdId, setCreatedId] = useState(null);
+  const set = patch => { setSt(x=>({...x, ...patch}));
+    if(["models","servers","agents","placement","secretStore","region"].some(k=>k in patch)) setChecks(null);
+    if("placement" in patch || "region" in patch) setReplicas([]); };
+  const nameTaken = sg.conns.some(c=>c.setup.name===st.name.trim());
+  const liveReps = st.placement==="hosted" ? [] : replicas;
+  const from = sgwCheckFrom(st, liveReps);
+  const checkReplicas = () => { setChecking(true);
+    setTimeout(()=>{ const p = {Production:"prod",Staging:"stg",Development:"dev"}[st.env]||"gw";
+      setReplicas([sgwMkReplica(`sgw-${p}-a`, st.region, null, {enrolled:"2026-12-01", applied:null}), sgwMkReplica(`sgw-${p}-b`, st.region, null, {enrolled:"2026-12-01", applied:null})]);
+      setChecking(false); }, 1400); };
+  const runChecks = () => { setDChecking(true); setTimeout(()=>{ setChecks(sgwRunChecks(st, liveReps)); setDChecking(false); }, 1100); };
+  const ready = sgwReadiness(st, liveReps, checks);
+  const valid = [
+    st.name.trim().length>=2 && !nameTaken && (st.placement==="hosted" || replicas.length>0),
+    sgwEndpointOk(st),
+    sgwDestList(st).length>0 && sgwChecksOk(st, checks),
+    sgwControlsOk(st),
+    ready.every(r=>r.ok),
+  ];
+  const blockMsg = [
+    !st.name.trim() ? "Enter a connection name" : nameTaken ? "Name already used" : "Check for replicas",
+    st.placement==="network"&&!st.host ? "Enter the hostname" : st.tlsMode==="gateway"&&!st.tlsSecret ? "Enter the certificate secret" : "Complete the identity provider",
+    sgwDestList(st).length===0 ? "Add at least one destination" : !checks ? "Run the check from the gateway" : "Fix the failed destinations",
+    "Hours must be numbers",
+    "Resolve the readiness items",
+  ];
+  const create = () => {
+    const id = "sgw-"+Math.random().toString(36).slice(2,7);
+    const hosted = st.placement==="hosted";
+    const reps = hosted ? [sgwMkReplica(`solix-${st.region}-a`, st.region, 1, {identity:"Solix-managed", enrolled:"2026-12-01", state:"Applying", applied:null}), sgwMkReplica(`solix-${st.region}-b`, st.region, 1, {identity:"Solix-managed", enrolled:"2026-12-01", state:"Applying", applied:null})]
+      : replicas.map(r=>({...r, state:"Applying"}));
+    sgwSet(s=>({...s, conns:[...s.conns, {id, setup:sgwClone(st), applied:sgwFromSetup(st), revision:1, created:"2026-12-01", token:hosted?null:token, upgrading:false,
+      revisions:[{rev:1, at:sgwNow(), by:"you", summary:`Created ${st.name}`, setup:sgwClone(st)}], replicas:reps}]}));
+    sgwRollout(id); setCreatedId(id);
+  };
+  const created = createdId ? sgwConn(sg, createdId) : null;
+  const rail = (label, i, state) => { const click = created ? null : i<0 ? ()=>onBackTo(i+2) : (i<=cur||valid.slice(0,i).every(Boolean)) ? ()=>setCur(i) : null;
+    return (<button key={label} onClick={click||undefined} disabled={!click}
+      style={{display:"flex",alignItems:"center",gap:9,width:"100%",padding:"9px 11px",borderRadius:8,background:state==="on"?T.bgSurface:"transparent",border:`1px solid ${state==="on"?T.border:"transparent"}`,
+        color:state==="on"?T.text:click?T.textSub:T.textMuted,fontSize:12.5,fontWeight:state==="on"?600:400,cursor:click?"pointer":"default",textAlign:"left",fontFamily:"inherit"}}>
+      <span style={{width:8,height:8,borderRadius:"50%",flexShrink:0,background:state==="done"?"#ee2424":T.borderLight}}/>{label}</button>); };
   return (
     <div onClick={onClose} style={{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:900,backdropFilter:"blur(3px)",display:"flex",justifyContent:"flex-end"}}>
-      <div onClick={e=>e.stopPropagation()} style={{background:T.bgSurface,width:940,maxWidth:"100vw",height:"100%",display:"flex",flexDirection:"column",borderLeft:`1px solid ${T.border}`,boxShadow:"-24px 0 80px rgba(0,0,0,.5)",overflow:"hidden"}}>
+      <div onClick={e=>e.stopPropagation()} style={{background:T.bgSurface,width:980,maxWidth:"100vw",height:"100%",display:"flex",flexDirection:"column",borderLeft:`1px solid ${T.border}`,boxShadow:"-24px 0 80px rgba(0,0,0,.5)",overflow:"hidden"}}>
         <div style={{padding:"14px 24px",flexShrink:0,borderBottom:`1px solid ${T.border}`,display:"flex",alignItems:"center",justifyContent:"space-between",background:T.bgElevated}}>
           <div style={{display:"flex",alignItems:"center",gap:12}}>
             <div style={{width:34,height:34,borderRadius:9,overflow:"hidden"}}>{CONNECTOR_LOGOS.solixgateway(34)}</div>
@@ -31925,156 +32272,184 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
           </div>
           <button onClick={onClose} aria-label="Close" style={{width:32,height:32,borderRadius:8,background:T.bgHover,border:`1px solid ${T.border}`,color:T.textMuted,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>{Ic.x(12)}</button>
         </div>
-
         <div style={{flex:1,display:"flex",minHeight:0}}>
           <div style={{width:212,flexShrink:0,borderRight:`1px solid ${T.border}`,overflowY:"auto",padding:"14px 10px",display:"flex",flexDirection:"column",gap:3,background:T.bg}}>
-            {railItem("Source",-2,"done")}{railItem("Connector",-1,"done")}
-            {SGW_SETUP_STEPS.map((s,i)=>railItem(s, i, created||i<cur ? "done" : i===cur ? "on" : "todo"))}
+            {rail("Source",-2,"done")}{rail("Connector",-1,"done")}
+            {SGW_SETUP_STEPS.map((s,i)=>rail(s, i, created||i<cur ? "done" : i===cur ? "on" : "todo"))}
           </div>
-
           <div style={{flex:1,overflowY:"auto",padding:"24px 28px",minWidth:0,display:"flex",flexDirection:"column",gap:16}}>
           {created ? <>
             <div style={{padding:"16px 18px",background:"rgba(16,185,129,.06)",border:"1px solid rgba(16,185,129,.25)",borderRadius:12}}>
-              <div style={{fontSize:14,fontWeight:700,color:"#10b981"}}>{st.name} connected</div>
-              <div style={{fontSize:12,color:T.textSub,marginTop:4}}>{st.replicas.length} replicas · {st.env} · {st.region}</div>
+              <div style={{fontSize:14,fontWeight:700,color:"#10b981"}}>{created.setup.name} connected</div>
+              <div style={{fontSize:12,color:T.textSub,marginTop:4}}>Revision r{created.revision} · {created.setup.placement==="hosted"?"Solix-hosted":"Your network"} · {created.setup.env} · {created.setup.region}</div>
             </div>
-            <SgwCard title="Endpoints for agents">
-              {eps.map((e,i)=>(<SgwRow key={e.id} last={i===eps.length-1}><SgwKindPill k={e.kind}/><span style={{...akgMono,width:220}}>{e.kind==="llm"?e.target:e.id.replace(/^(mcp|a2a)-/,"")}</span><Url>{base}{e.path}</Url></SgwRow>))}
-            </SgwCard>
+            <SgwCard title={`Replicas · r${created.revision}`}><SgwReplicaTable replicas={created.replicas} rev={created.revision} compact/></SgwCard>
+            <SgwCard title="Endpoints for agents"><SgwEndpointList st={created.setup}/></SgwCard>
             <SgwCard title="Next">
-              <SgwRow><span style={{flex:1}}>Register agents and bind their workload identity</span><Btn small variant="primary" onClick={()=>{ onDone(st.name); nav&&nav("agents"); }}>Register an agent</Btn></SgwRow>
-              <SgwRow last><span style={{flex:1}}>Watch traffic and decisions</span><Btn small onClick={()=>{ onDone(st.name); nav&&nav("catalog",{assetName:AI_NATIVE_GW}); }}>Open gateway</Btn></SgwRow>
+              <SgwRow><span style={{flex:1}}>Register agents and bind their workload identity</span><Btn small variant="primary" onClick={()=>{ onDone(created.setup.name); nav&&nav("agents"); }}>Register an agent</Btn></SgwRow>
+              <SgwRow last><span style={{flex:1}}>Replicas, configuration, enrollment and upgrades</span><Btn small onClick={()=>onDone(created.setup.name)}>Manage in Connections</Btn></SgwRow>
             </SgwCard>
           </> : <>
-
-          {cur===0&&<>
-            <SgwCard title="Connection">
-              <SgwGrid cols={3}>
-                <SLField label="Name">{sgwIn(st.name, v=>up({name:v}), "solix_ai_gateway_prod", true)}</SLField>
-                <SLField label="Environment"><SLSelect value={st.env} onChange={e=>up({env:e.target.value, replicas:[]})} options={["Production","Staging","Development"]}/></SLField>
-                <SLField label="Region"><SLSelect value={st.region} onChange={e=>up({region:e.target.value, replicas:[]})} options={["us-east-1","us-west-2","eu-west-1"]}/></SLField>
-              </SgwGrid>
-            </SgwCard>
-            <SgwCard title="Install in your network" action={<SegTabs active={installTab} onChange={setInstallTab} tabs={[{key:"helm",label:"Kubernetes"},{key:"docker",label:"Docker"}]}/>}>
-              <SgwRow last>
-                <span style={{fontSize:12,color:T.textSub,width:120}}>Enrollment token</span>
-                <span style={{...akgMono,flex:1}}>{showToken?token:"egt_••••••••••••••••"}</span>
-                <Btn small ghost onClick={()=>setShowToken(v=>!v)}>{showToken?"Hide":"Show"}</Btn>
-              </SgwRow>
-              <SgwYamlBox maxHeight={160} text={installTab==="helm"
-                ? `helm repo add solix https://charts.solix.com\nhelm install solix-ai-gateway solix/ai-gateway \\\n  --namespace solix --create-namespace \\\n  --set replicas=2 \\\n  --set edg.url=https://edg.corp.local \\\n  --set edg.enrollmentToken=${showToken?token:"<enrollment-token>"}`
-                : `docker run -d --name solix-ai-gateway -p 443:443 \\\n  -e EDG_URL=https://edg.corp.local \\\n  -e EDG_ENROLLMENT_TOKEN=${showToken?token:"<enrollment-token>"} \\\n  solix/ai-gateway:1.0.0`}/>
-            </SgwCard>
-            <SgwCard title="Replicas" action={<Btn small onClick={checkReplicas} disabled={checking}>{checking?"Checking…":st.replicas.length?"Check again":"Check for replicas"}</Btn>}>
-              {st.replicas.length===0
-                ? <div style={{fontSize:12.5,color:T.textMuted}}>{checking?"Waiting for replicas to enroll…":"No replicas connected"}</div>
-                : st.replicas.map((r,i)=>(<SgwRow key={r.id} last={i===st.replicas.length-1}>
-                    <span style={{width:8,height:8,borderRadius:"50%",background:"#10b981"}}/><span style={{...akgMono,width:140}}>{r.id}</span>
-                    <span style={{color:T.textSub,width:100}}>{r.region}</span><span style={{color:T.textSub,width:80}}>v{r.version}</span><span style={{color:T.textMuted}}>Heartbeat {r.heartbeat}</span></SgwRow>))}
-            </SgwCard>
-          </>}
-
-          {cur===1&&<>
-            <SgwCard title="Where agents connect">
-              <SgwGrid cols={3}>
-                <div style={{gridColumn:"span 2"}}><SLField label="Hostname">{sgwIn(st.host, v=>up({host:v}), "agents.corp.local", true)}</SLField></div>
-                <SLField label="Port">{sgwIn(st.port, v=>up({port:v}), "443", true)}</SLField>
-              </SgwGrid>
-              <SLField label="TLS certificate"><SLSelect value={st.tls} onChange={e=>up({tls:e.target.value, port:e.target.value&&String(st.port)==="80"?"443":!e.target.value&&String(st.port)==="443"?"80":st.port})} placeholder="None (HTTP)" options={SGW_SECRETS.filter(x=>x.includes("/tls-"))}/></SLField>
-              <SgwRow last><span style={{fontSize:12,color:T.textSub,width:120}}>Base URL</span><Url>{base}</Url></SgwRow>
-            </SgwCard>
-            <SgwCard title="Agent identity">
-              <SgwToggleRow label="Require a workload token on every call" on={st.idp.required} onChange={()=>upIdp({required:!st.idp.required})} last={!st.idp.required}/>
-              {st.idp.required ? <div style={{marginTop:12}}>
-                <SgwGrid>
-                  <SLField label="Issuer">{sgwIn(st.idp.issuer, v=>upIdp({issuer:v}), "https://idp.corp.local", true)}</SLField>
-                  <SLField label="Audience">{sgwIn(st.idp.audience, v=>upIdp({audience:v}), "solix-ai-gateway", true)}</SLField>
-                </SgwGrid>
-                <SLField label="JWKS URL">{sgwIn(st.idp.jwks, v=>upIdp({jwks:v}), "https://idp.corp.local/.well-known/jwks.json", true)}</SLField>
-              </div> : <div style={{fontSize:11.5,color:T.amber,marginTop:8}}>Calls will be unattributed: no agent can be identified</div>}
-            </SgwCard>
-          </>}
-
-          {cur===2&&<>
-            <SgwCard title={`LLM models · ${st.models.length}`} action={<Btn small ghost icon={Ic.plus(11)} onClick={()=>openAdd("model")}>Add model</Btn>}>
-              {st.models.length===0&&adding!=="model"&&<div style={{fontSize:12.5,color:T.textMuted}}>No models</div>}
-              {st.models.map((m,i)=>(<SgwRow key={m.name} last={i===st.models.length-1}>
-                <SgwKindPill k="llm"/>{nameCol(m.name, sgwProv(m.provider).l)}
-                <span style={{flex:1}}><Url>{m.apiKey||`Cloud identity · ${m.region}`}</Url></span>
-                <RemoveBtn label={m.name} onClick={()=>up({models:st.models.filter(x=>x!==m)})}/></SgwRow>))}
-              {st.models.length>0&&<div style={{fontSize:11.5,color:T.textMuted,marginTop:8}}>Agents call <Url>{base}/v1</Url> and name the model in the request</div>}
-              {addForm("model")}
-            </SgwCard>
-            <SgwCard title={`MCP servers · ${st.servers.length}`} action={<Btn small ghost icon={Ic.plus(11)} onClick={()=>openAdd("server")}>Add server</Btn>}>
-              {st.servers.length===0&&adding!=="server"&&<div style={{fontSize:12.5,color:T.textMuted}}>No servers</div>}
-              {st.servers.map((s,i)=>(<SgwRow key={s.name} last={i===st.servers.length-1}>
-                <SgwKindPill k="mcp"/>{nameCol(s.name, `→ ${s.url.replace(/^https?:\/\//,"")} · ${s.auth==="passthrough"?"Caller's token":"Service secret"}`)}
-                <span style={{flex:1,minWidth:0}}><Url>{base}/mcp/{s.name}</Url></span>
-                <RemoveBtn label={s.name} onClick={()=>up({servers:st.servers.filter(x=>x!==s)})}/></SgwRow>))}
-              {addForm("server")}
-            </SgwCard>
-            <SgwCard title={`Agents (A2A) · ${st.agents.length}`} action={<Btn small ghost icon={Ic.plus(11)} onClick={()=>openAdd("agent")}>Add agent</Btn>}>
-              {st.agents.length===0&&adding!=="agent"&&<div style={{fontSize:12.5,color:T.textMuted}}>No agents</div>}
-              {st.agents.map((a,i)=>(<SgwRow key={a.name} last={i===st.agents.length-1}>
-                <SgwKindPill k="a2a"/>{nameCol(a.name, `→ ${a.url.replace(/^https?:\/\//,"")}`)}
-                <span style={{flex:1,minWidth:0}}><Url>{base}/a2a/{a.name}</Url></span>
-                <RemoveBtn label={a.name} onClick={()=>up({agents:st.agents.filter(x=>x!==a)})}/></SgwRow>))}
-              {addForm("agent")}
-            </SgwCard>
-          </>}
-
-          {cur===3&&<>
-            <SgwCard title="Gateway controls">
-              <SgwToggleRow label="Only route agents approved in EDG" on={st.controls.admission} onChange={()=>upCtl({admission:!st.controls.admission})}/>
-              <SgwToggleRow label="Quarantine an MCP tool when its schema changes" on={st.controls.quarantine} onChange={()=>upCtl({quarantine:!st.controls.quarantine})}/>
-              <SgwToggleRow label="Block personal data in LLM prompts" on={st.controls.promptGuard} onChange={()=>upCtl({promptGuard:!st.controls.promptGuard})}/>
-              <SgwRow><span style={{flex:1,color:T.text}}>Requests per minute per agent</span><div style={{width:120}}>{sgwIn(st.controls.rateLimit, v=>upCtl({rateLimit:v.replace(/[^0-9]/g,"")}), "No limit", true)}</div></SgwRow>
-              <SgwRow last><span style={{flex:1,color:T.text}}>When EDG is unreachable</span><div style={{width:220}}><SLSelect value={st.controls.failMode} onChange={e=>upCtl({failMode:e.target.value})} options={[{v:"closed",l:"Block calls"},{v:"open",l:"Allow and log"}]}/></div></SgwRow>
-            </SgwCard>
-            <SgwCard title="From the Policies section">
-              {AIGW_RULES.filter(r=>r.policy).map((r,i,a)=>(<SgwRow key={r.id} last={i===a.length-1}>
-                <AiActPill a={r.action}/><span style={{flex:1,color:T.text}}>{r.name}</span><span style={{fontSize:11.5,color:T.textMuted}}>{aiRuleSource(r)}</span></SgwRow>))}
-            </SgwCard>
-          </>}
-
-          {cur===4&&<>
-            <SgwCard title="Summary">
-              <DbtProps rows={[["Connection",`${st.name} · ${st.env} · ${st.region}`],["Replicas",st.replicas.map(r=>r.id).join(", ")],
-                ["Base URL",<Url>{base}</Url>],["Agent identity",st.idp.required?`${st.idp.issuer} · aud ${st.idp.audience}`:"Not required"],
-                ["Destinations",`${st.models.length} LLM model${st.models.length===1?"":"s"} · ${st.servers.length} MCP server${st.servers.length===1?"":"s"} · ${st.agents.length} A2A agent${st.agents.length===1?"":"s"}`],
-                ["Controls",[st.controls.admission&&"EDG approval",st.controls.quarantine&&"Tool quarantine",st.controls.promptGuard&&"Prompt guard",st.controls.rateLimit&&`${st.controls.rateLimit}/min`,st.controls.failMode==="closed"?"Fail closed":"Fail open"].filter(Boolean).join(" · ")]]}/>
-            </SgwCard>
-            <SgwCard title="Endpoints">
-              {eps.map((e,i)=>(<SgwRow key={e.id} last={i===eps.length-1}><SgwKindPill k={e.kind}/><span style={{...akgMono,width:220}}>{e.kind==="llm"?e.target:e.id.replace(/^(mcp|a2a)-/,"")}</span><Url>{base}{e.path}</Url></SgwRow>))}
-            </SgwCard>
-            <SgwCard title="Test request">
-              <SgwGrid cols={3}>
-                <SLField label="Endpoint"><SLSelect value={test.ep||eps[0]?.id||""} onChange={e=>setTest(t=>({...t,ep:e.target.value,out:null}))} options={eps.map(e=>({v:e.id,l:`${SGW_KIND[e.kind].l} · ${e.kind==="llm"?e.target:e.id.replace(/^(mcp|a2a)-/,"")}`}))}/></SLField>
-                <SLField label="Workload token"><SLSelect value={test.principal} onChange={e=>setTest(t=>({...t,principal:e.target.value,out:null}))}
-                  options={[...new Set(Object.values(AGENT_DEPLOYMENTS).flat().map(d=>d.principal).filter(p=>p&&p!=="—")),"svc-etl-scripts"].map(p=>({v:p,l:p})).concat([{v:"__invalid",l:"Expired token"}])}/></SLField>
-                <div style={{display:"flex",alignItems:"flex-end",paddingBottom:14}}><Btn onClick={runTest}>Send</Btn></div>
-              </SgwGrid>
-              {test.out&&<SgwRow last><SgwKindPill k={test.out.ep.kind}/><SgwCallerPill res={test.out.caller.res}/>
-                <span style={{flex:1,color:T.textSub}}>{test.out.caller.res==="verified"?`${test.out.caller.agent} · ${test.out.caller.deployment}`:test.out.caller.why||test.out.caller.principal}</span>
-                <span style={{fontWeight:600,color:test.out.caller.res==="denied"?T.rose:T.green}}>{test.out.caller.res==="denied"?"401 · rejected before upstream":"200 · success"}</span></SgwRow>}
-            </SgwCard>
-            <div>
-              <button onClick={()=>setYamlOpen(v=>!v)} style={{background:"none",border:"none",padding:0,cursor:"pointer",fontSize:12,color:T.accent,fontFamily:"inherit"}}>{yamlOpen?"Hide":"View"} generated config.yaml</button>
-              {yamlOpen&&<div style={{marginTop:8}}><SgwYamlBox text={sgwYaml(cfg)} maxHeight={340}/></div>}
-            </div>
-          </>}
+            {cur===0&&<SgwDeployStep st={st} set={set} replicas={replicas} token={token} onRegenerate={()=>{ setToken(sgwNewToken()); setReplicas([]); }} checking={checking} onCheck={checkReplicas} nameTaken={nameTaken}/>}
+            {cur===1&&<SgwEndpointStep st={st} set={set}/>}
+            {cur===2&&<SgwDestinationsStep st={st} set={set} checks={checks} checking={dChecking} onCheck={runChecks} from={from}/>}
+            {cur===3&&<SgwControlsStep st={st} set={set}/>}
+            {cur===4&&<>
+              <SgwCard title="Readiness">
+                {ready.map((r,i)=>(<SgwRow key={r.l} last={i===ready.length-1}><span style={{width:200,flexShrink:0}}><SgwCheck ok={r.ok} warn={r.warn}>{r.l}</SgwCheck></span><span style={{flex:1,minWidth:0,fontSize:12,color:T.textSub,wordBreak:"break-all"}}>{r.d}</span></SgwRow>))}
+              </SgwCard>
+              <SgwCard title="Summary">
+                <SgwKV k="Connection">{st.name} · {st.env} · {st.region}</SgwKV>
+                <SgwKV k="Runs in">{st.placement==="hosted"?"Solix-hosted":`Your network · ${replicas.map(r=>r.id).join(", ")}`}</SgwKV>
+                <SgwKV k="Gateway URL"><SgwUrl>{sgwBase(st)}</SgwUrl></SgwKV>
+                <SgwKV k="Secrets">{sgwStoreLabel(st)}{st.placement==="network"?` · ${st.secretStore.prefix}`:""}</SgwKV>
+                <SgwKV k="Agent identity">{st.idp.required?`${st.idp.issuer} · aud ${st.idp.audience}`:"Not required"}</SgwKV>
+                <SgwKV k="Controls">{[st.controls.admission&&"EDG approval",st.controls.quarantine&&"Tool quarantine",st.controls.promptGuard&&"Prompt guard",st.controls.rateLimit&&`${st.controls.rateLimit}/min`].filter(Boolean).join(" · ")||"None"}</SgwKV>
+                <SgwKV k="If EDG is unreachable" last>{`${st.controls.offlineHours} h on last configuration, then ${st.controls.offlineAction==="block"?"block":"allow and log"} · buffer ${st.controls.bufferHours} h`}</SgwKV>
+              </SgwCard>
+              <SgwCard title="Endpoints"><SgwEndpointList st={st}/></SgwCard>
+              <SgwTestCard st={st} from={from}/>
+              <div>
+                <button onClick={()=>setYamlOpen(v=>!v)} style={{background:"none",border:"none",padding:0,cursor:"pointer",fontSize:12,color:T.accent,fontFamily:"inherit"}}>{yamlOpen?"Hide":"View"} generated config.yaml</button>
+                {yamlOpen&&<div style={{marginTop:8}}><SgwYamlBox text={sgwYaml(sgwFromSetup(st))} maxHeight={340}/></div>}
+              </div>
+            </>}
           </>}
           </div>
         </div>
-
         <div style={{padding:"16px 32px",borderTop:`1px solid ${T.border}`,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}}>
           {created ? <span/> : <Btn ghost onClick={()=>cur===0?onBackTo(1):setCur(cur-1)}>Back</Btn>}
           <div style={{display:"flex",alignItems:"center",gap:14}}>
             {!created&&!valid[cur]&&<span style={{fontSize:11.5,color:T.textMuted}}>{blockMsg[cur]}</span>}
-            {created ? <Btn variant="primary" onClick={()=>onDone(st.name)}>Done</Btn>
-              : <Btn variant="primary" disabled={!valid[cur]} onClick={next}>{cur<4 ? `${SGW_SETUP_STEPS[cur+1]} →` : "Create connection"}</Btn>}
+            {created ? <Btn variant="primary" onClick={()=>onDone(created.setup.name)}>Done</Btn>
+              : <Btn variant="primary" disabled={!valid[cur]} onClick={()=>cur<4?setCur(cur+1):create()}>{cur<4 ? `${SGW_SETUP_STEPS[cur+1]} →` : "Create connection"}</Btn>}
           </div>
         </div>
+      </div>
+    </div>
+  );
+};
+
+// ── Manage a gateway connection (Settings › Connections).
+const SgwConnectionDrawer = ({id, onClose, onToast})=>{
+  const sg = useSgw(); const c = sgwConn(sg, id);
+  const hosted = c && c.setup.placement==="hosted";
+  const [tab, setTab] = useState("overview");
+  const [sub, setSub] = useState("endpoint");
+  const [draft, setDraft] = useState(()=>c?sgwClone(c.setup):null);
+  const [checks, setChecks] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const [destDirty, setDestDirty] = useState(false);
+  const [enrolling, setEnrolling] = useState(false);
+  if(!c) return null;
+  const toast = (m,t="success") => onToast&&onToast(m,t);
+  const dirty = JSON.stringify(draft)!==JSON.stringify(c.setup);
+  const set = patch => { setDraft(x=>({...x, ...patch})); if(["models","servers","agents","secretStore"].some(k=>k in patch)){ setChecks(null); setDestDirty(true); } };
+  const from = sgwCheckFrom(draft, c.replicas);
+  const canSave = dirty && sgwEndpointOk(draft) && sgwControlsOk(draft) && sgwDestList(draft).length>0 && (!destDirty || sgwChecksOk(draft, checks));
+  const saveMsg = !dirty ? "" : !sgwEndpointOk(draft) ? "Complete the endpoint" : !sgwControlsOk(draft) ? "Fix the controls" : sgwDestList(draft).length===0 ? "Add a destination" : destDirty&&!sgwChecksOk(draft,checks) ? "Run the destination check" : "";
+  const save = () => { const changed = []; ["models","servers","agents"].forEach(k=>{ if(JSON.stringify(draft[k])!==JSON.stringify(c.setup[k])) changed.push(k==="models"?"LLM models":k==="servers"?"MCP servers":"A2A agents"); });
+    if(JSON.stringify(draft.controls)!==JSON.stringify(c.setup.controls)||JSON.stringify(draft.upgrades)!==JSON.stringify(c.setup.upgrades)) changed.push("controls");
+    if(["host","port","tlsMode","tlsSecret","idp","secretStore"].some(k=>JSON.stringify(draft[k])!==JSON.stringify(c.setup[k]))) changed.push("endpoint");
+    sgwPublish(id, draft, `Changed ${changed.join(", ")||"configuration"}`); setDestDirty(false); setChecks(null);
+    toast(`Revision r${c.revision+1} published`); };
+  const live = sgwLive(c);
+  const health = sgwHealth(c);
+  const behind = c.replicas.filter(r=>r.state!=="Revoked"&&r.version!==SGW_RELEASE.latest);
+  const upgradeNow = () => {
+    sgwSetConn(id, x=>({...x, upgrading:true}));
+    const order = c.replicas.filter(r=>r.state==="Healthy").map(r=>r.id);
+    order.forEach((rid,i)=>{
+      setTimeout(()=>sgwSetConn(id, x=>({...x, replicas:x.replicas.map(r=>r.id===rid?{...r, state:"Upgrading"}:r)})), 1200*i);
+      setTimeout(()=>sgwSetConn(id, x=>({...x, upgrading: i<order.length-1, replicas:x.replicas.map(r=>r.id===rid?{...r, state:"Healthy", version:SGW_RELEASE.latest, heartbeat:"just now"}:r)})), 1200*i+1000);
+    });
+    toast(`Upgrading ${order.length} replica${order.length===1?"":"s"} to ${SGW_RELEASE.latest}`);
+  };
+  const tabs = [{key:"overview",label:"Overview"},{key:"configuration",label:"Configuration"},...(hosted?[]:[{key:"enrollment",label:"Enrollment"}]),{key:"upgrades",label:"Upgrades"},{key:"revisions",label:"Revisions"}];
+  return (
+    <div onClick={onClose} style={{position:"fixed",inset:0,background:"rgba(0,0,0,.45)",zIndex:900,display:"flex",justifyContent:"flex-end"}}>
+      <div onClick={e=>e.stopPropagation()} className="slideInRight" style={{background:T.bgSurface,width:980,maxWidth:"100vw",height:"100%",display:"flex",flexDirection:"column",borderLeft:`1px solid ${T.border}`,boxShadow:"-24px 0 80px rgba(0,0,0,.45)"}}>
+        <div style={{padding:"14px 24px 0",borderBottom:`1px solid ${T.border}`,background:T.bgElevated,flexShrink:0}}>
+          <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:10}}>
+            <div style={{width:34,height:34,borderRadius:9,overflow:"hidden"}}>{CONNECTOR_LOGOS.solixgateway(34)}</div>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontSize:15,fontWeight:700,color:T.text}}>{c.setup.name}</div>
+              <div style={{fontSize:12,color:T.textMuted,marginTop:2}}>Solix AI Gateway · {hosted?"Solix-hosted":"Your network"} · {c.setup.env} · {c.setup.region} · r{c.revision}</div>
+            </div>
+            <HealthBadge health={health} status={health==="degraded"?"warning":health==="disconnected"?"disconnected":"connected"}/>
+            <button onClick={onClose} aria-label="Close" style={{width:32,height:32,borderRadius:8,background:T.bgHover,border:`1px solid ${T.border}`,color:T.textMuted,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>{Ic.x(12)}</button>
+          </div>
+          <div style={{display:"flex"}}>
+            {tabs.map(t=><button key={t.key} onClick={()=>setTab(t.key)} style={{padding:"8px 16px",background:"transparent",border:"none",marginBottom:-1,borderBottom:`2px solid ${tab===t.key?T.accent:"transparent"}`,color:tab===t.key?T.text:T.textSub,fontSize:12.5,fontWeight:tab===t.key?600:400,cursor:"pointer",fontFamily:"inherit"}}>{t.label}{t.key==="configuration"&&dirty?" •":""}</button>)}
+          </div>
+        </div>
+        <div style={{flex:1,overflowY:"auto",padding:"20px 24px",display:"flex",flexDirection:"column",gap:16}}>
+          {tab==="overview"&&<>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:8}}>
+              <AiStat l="Revision" v={`r${c.revision}`}/>
+              <AiStat l="Replicas healthy" v={`${c.replicas.filter(r=>r.state==="Healthy").length} / ${c.replicas.filter(r=>r.state!=="Revoked").length}`} c={health==="degraded"?T.amber:null}/>
+              <AiStat l="Version" v={[...new Set(c.replicas.filter(r=>r.state!=="Revoked").map(r=>r.version))].join(", ")||"—"}/>
+              <AiStat l="Destinations" v={sgwDestList(c.setup).length}/>
+            </div>
+            {c.replicas.filter(r=>r.state==="Disconnected").map(r=>(
+              <AiBanner key={r.id} c={T.rose}><span><b style={{color:T.rose}}>{r.id} disconnected</b> · last heartbeat {r.heartbeat}{r.gap?` · ${r.gap}`:""}. Other replicas keep routing.</span></AiBanner>))}
+            <SgwCard title="Replicas"><SgwReplicaTable replicas={c.replicas} rev={c.revision}/></SgwCard>
+            <SgwCard title="Endpoints for agents"><SgwEndpointList st={c.setup}/></SgwCard>
+          </>}
+          {tab==="configuration"&&<>
+            <div style={{display:"flex",alignItems:"center",gap:12}}>
+              <SegTabs active={sub} onChange={setSub} tabs={[{key:"endpoint",label:"Endpoint"},{key:"destinations",label:"Destinations"},{key:"controls",label:"Controls"}]}/>
+              <span style={{flex:1}}/>
+            </div>
+            {sub==="endpoint"&&<SgwEndpointStep st={draft} set={set}/>}
+            {sub==="destinations"&&<SgwDestinationsStep st={draft} set={set} checks={checks} checking={checking} from={from}
+              onCheck={()=>{ setChecking(true); setTimeout(()=>{ setChecks(sgwRunChecks(draft, c.replicas)); setChecking(false); }, 1000); }}/>}
+            {sub==="controls"&&<SgwControlsStep st={draft} set={set}/>}
+          </>}
+          {tab==="enrollment"&&<>
+            <SgwCard title="Enrollment token"><SgwTokenRow token={c.token} onRegenerate={()=>{ sgwSetConn(id, x=>({...x, token:sgwNewToken()})); toast("New enrollment token · the previous one no longer works"); }}/></SgwCard>
+            <SgwCard title="Network requirements"><SgwRequirements region={c.setup.region}/></SgwCard>
+            <SgwCard title="Install a replica"><SgwInstall token={c.token&&c.token.value} region={c.setup.region}/></SgwCard>
+            <SgwCard title="Replicas" action={<Btn small disabled={!c.token||enrolling} title={!c.token?"Generate a token first":undefined} onClick={()=>{ setEnrolling(true);
+              setTimeout(()=>{ const n = c.replicas.length; const pfx = (c.replicas[0]?.id||"sgw-gw-a").replace(/-[a-z]$/,""); const rid = `${pfx}-${String.fromCharCode(97+n)}`;
+                sgwSetConn(id, x=>({...x, replicas:[...x.replicas, sgwMkReplica(rid, x.setup.region, null, {enrolled:"2026-12-01", applied:null, state:"Applying"})]}));
+                setTimeout(()=>sgwSetConn(id, x=>({...x, replicas:x.replicas.map(r=>r.id===rid?{...r, state:"Healthy", applied:x.revision}:r)})), 900);
+                setEnrolling(false); toast(`${rid} enrolled`); }, 1300); }}>{enrolling?"Checking…":"Check for new replicas"}</Btn>}>
+              <SgwReplicaTable replicas={c.replicas} rev={c.revision} onRevoke={r=>{ sgwSetConn(id, x=>({...x, replicas:x.replicas.map(y=>y.id===r.id?{...y, state:"Revoked", heartbeat:"—"}:y)})); toast(`${r.id} revoked · it can no longer fetch configuration or send events`); }}/>
+            </SgwCard>
+          </>}
+          {tab==="upgrades"&&<>
+            {hosted ? <SgwCard title="Upgrades"><SgwKV k="Managed by Solix" last>Version {c.replicas[0]?.version} · upgraded in place without downtime</SgwKV></SgwCard> : <>
+              <SgwCard title="Version">
+                <SgwKV k="Running">{[...new Set(c.replicas.filter(r=>r.state!=="Revoked").map(r=>r.version))].join(", ")}</SgwKV>
+                <SgwKV k="Latest">{SGW_RELEASE.latest} · {SGW_RELEASE.notes.join(" · ")}</SgwKV>
+                <SgwRow last><span style={{flex:1,color:T.text}}>{behind.length?`${behind.length} replica${behind.length===1?"":"s"} behind`:"All replicas on the latest version"}</span>
+                  {behind.length>0&&<Btn small variant="primary" disabled={c.upgrading||!c.replicas.some(r=>r.state==="Healthy"&&r.version!==SGW_RELEASE.latest)} onClick={upgradeNow}>{c.upgrading?"Upgrading…":"Upgrade now"}</Btn>}</SgwRow>
+              </SgwCard>
+              <SgwCard title="Policy">
+                <SgwRow><span style={{flex:1,color:T.text}}>Gateway upgrades</span><div style={{width:220}}><SLSelect value={c.setup.upgrades.mode} onChange={e=>{ sgwSetConn(id, x=>({...x, setup:{...x.setup, upgrades:{...x.setup.upgrades, mode:e.target.value}}})); setDraft(d=>({...d, upgrades:{...d.upgrades, mode:e.target.value}})); toast("Saved"); }} options={[{v:"auto",l:"Automatic · rolling"},{v:"approve",l:"Approve each version"}]}/></div></SgwRow>
+                <SgwRow last><span style={{flex:1,color:T.text}}>Maintenance window</span><div style={{width:220}}><SLSelect value={c.setup.upgrades.window} onChange={e=>{ sgwSetConn(id, x=>({...x, setup:{...x.setup, upgrades:{...x.setup.upgrades, window:e.target.value}}})); setDraft(d=>({...d, upgrades:{...d.upgrades, window:e.target.value}})); toast("Saved"); }} options={SGW_WINDOWS}/></div></SgwRow>
+              </SgwCard>
+              <SgwCard title="Replicas"><SgwReplicaTable replicas={c.replicas} rev={c.revision} compact/></SgwCard>
+            </>}
+          </>}
+          {tab==="revisions"&&<SgwCard title="Revisions">
+            <AiTable cols={["Revision","Published","By","Change","Replicas",""]}>
+              {c.revisions.map((r,i)=>(
+                <tr key={r.rev} style={aiTr}>
+                  <td style={akgTd}>r{r.rev}{i===0&&<span style={{marginLeft:6,fontSize:10.5,fontWeight:700,color:T.green}}>Active</span>}</td>
+                  <td style={akgTd}>{r.at}</td><td style={akgTd}>{r.by}</td><td style={akgTd}>{r.summary}</td>
+                  <td style={akgTd}>{i===0?`${c.replicas.filter(x=>x.applied===r.rev).length} of ${c.replicas.filter(x=>x.state!=="Revoked").length} applied`:"—"}</td>
+                  <td style={{...akgTd,textAlign:"right"}}>{i>0&&<Btn small ghost onClick={()=>{ sgwPublish(id, r.setup, `Rolled back to r${r.rev}`); setDraft(sgwClone(r.setup)); toast(`Rolled back · r${c.revision+1} publishes r${r.rev}'s configuration`); }}>Roll back</Btn>}</td>
+                </tr>))}
+            </AiTable>
+          </SgwCard>}
+        </div>
+        {tab==="configuration"&&<div style={{padding:"14px 24px",borderTop:`1px solid ${T.border}`,display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+          <span style={{flex:1,fontSize:12,color:dirty?T.amber:T.textMuted}}>{dirty?(saveMsg||"Unpublished changes"):`Revision r${c.revision} is live`}</span>
+          {dirty&&<Btn ghost onClick={()=>{ setDraft(sgwClone(c.setup)); setChecks(null); setDestDirty(false); }}>Discard</Btn>}
+          <Btn variant="primary" disabled={!canSave} title={saveMsg||undefined} onClick={save}>Save and publish</Btn>
+        </div>}
       </div>
     </div>
   );
@@ -32122,9 +32497,9 @@ const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
   };
   const approve = () => { const dep = AGENT_DEPLOYMENTS[done.name][0]; dep.binding = "verified"; agentsBump(); setTest(null); onToast&&onToast(`Binding ${dep.ref} approved`,"success"); };
   const sendTest = () => { const dep = AGENT_DEPLOYMENTS[done.name][0]; const c = sgwResolveCaller(dep.principal);
-    const ev = {at:"just now", route:"llm/gpt-4o", kind:"llm", op:"chat.completions", caller:c, target:"gpt-4o", outcome:"success", status:200, ms:880, tokens:{in:12,out:6}, synthetic:true, rev:_sgw.revision};
+    const ev = {at:"just now", route:"llm/gpt-4o", kind:"llm", op:"chat.completions", caller:c, target:"gpt-4o", outcome:"success", status:200, ms:880, tokens:{in:12,out:6}, synthetic:true, rev:sgwPrimary(_sgw).revision};
     sgwSet(x=>({...x, traffic:[ev,...x.traffic]})); setTest(ev); };
-  if(done){ const dep = AGENT_DEPLOYMENTS[done.name][0]; const cfg = _sgw.applied;
+  if(done){ const dep = AGENT_DEPLOYMENTS[done.name][0]; const cfg = sgwPrimary(_sgw).applied;
     return (
       <CtxDrawer title={`${done.name} registered`} sub={`Deployment ${dep.id} · ${dep.env}`} onClose={onClose} width={620}
         footer={<><Btn ghost onClick={onClose}>Close</Btn><Btn variant="primary" onClick={()=>{ onClose(); onAsset&&onAsset(done); }}>Open agent</Btn></>}>
@@ -66864,6 +67239,8 @@ const SettingsView = ({onToast})=>{
   /* ─── SERVICES DATA ─── */
   // A "Service" is the single unified concept:
   //   connection config + ingestion schedule + run history + health
+  const sgwSt = useSgw();
+  const [sgwOpen, setSgwOpen] = useState(null);
   const SERVICES = [
     {
       id:"s1", name:"postgresql_prod", displayName:"PostgreSQL Production",
@@ -67224,6 +67601,9 @@ const SettingsView = ({onToast})=>{
   const CUSTOM_PROPS=[{name:"data_classification",type:"Enum",entity:"Table",required:false,vals:"Public, Internal, Confidential, Restricted"},{name:"retention_days",type:"Integer",entity:"Table",required:true,vals:""},{name:"business_criticality",type:"Enum",entity:"Dashboard",required:false,vals:"Low, Medium, High, Critical"},{name:"cost_center",type:"String",entity:"Pipeline",required:false,vals:""},{name:"data_product_owner",type:"User",entity:"Domain",required:true,vals:""}];
 
   // derived
+  sgwSt.conns.forEach(c=>SERVICES.push({id:c.id, name:c.setup.name, displayName:c.setup.name, type:"AI", category:"AI Gateway", icon:"bot", color:"#ee2424",
+    status:sgwHealth(c)==="degraded"?"warning":sgwHealth(c)==="disconnected"?"disconnected":"connected", health:sgwHealth(c), lastRun:"Live", nextRun:"—", schedule:c.setup.placement==="hosted"?"Solix-hosted":"Your network",
+    assets:{total:0}, sgw:true}));
   useEffect(()=>{ if(_svcJump){ const s = SERVICES.find(x=>x.displayName===_svcJump.name); if(s) setSvcSel(s.id); } },[]);
   const selSvc = svcSel ? SERVICES.find(s=>s.id===svcSel) : null;
   const selApp = appSel ? APPLICATIONS.find(a=>a.id===appSel) : null;
@@ -67320,7 +67700,7 @@ const SettingsView = ({onToast})=>{
                   const hc=HEALTH_COLOR[svc.health]||T.textMuted;
                   const isS=svcSel===svc.id;
                   return (
-                    <div key={svc.id} onClick={()=>setSvcSel(isS?null:svc.id)}
+                    <div key={svc.id} onClick={()=>svc.sgw?setSgwOpen(svc.id):setSvcSel(isS?null:svc.id)}
                       style={{
                         display:"flex",alignItems:"center",gap:14,padding:"14px 16px",
                         background:isS?T.bgHover:T.bgSurface,
@@ -67358,7 +67738,9 @@ const SettingsView = ({onToast})=>{
 
                       {/* action buttons */}
                       <div style={{display:"flex",gap:5,flexShrink:0}} onClick={e=>e.stopPropagation()}>
-                        {svc.status==="disconnected"
+                        {svc.sgw
+                          ?<button onClick={()=>setSgwOpen(svc.id)} style={{padding:"5px 12px",borderRadius:7,background:T.bgHover,border:`1px solid ${T.border}`,color:T.textSub,fontSize:11.5,fontWeight:600,cursor:"pointer"}}>Manage</button>
+                          :svc.status==="disconnected"
                           ?<button onClick={()=>onToast(`Reconnecting ${svc.displayName}…`,"success")} style={{padding:"5px 10px",borderRadius:7,background:T.rose,border:"none",color:"#fff",fontSize:11,fontWeight:600,cursor:"pointer"}}>Reconnect</button>
                           :<>
                             <button onClick={()=>onToast(`${svc.displayName} triggered`,"success")} title="Run now" style={{width:28,height:28,borderRadius:7,border:`1px solid ${T.border}`,background:T.bgHover,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",color:T.textSub,transition:"all .12s"}}
@@ -68915,7 +69297,8 @@ const SettingsView = ({onToast})=>{
           </div>
 
           {/* connection detail panel */}
-          {section==="connections"&&selSvc&&<ServicePanel svc={selSvc} tick={tick} onToast={onToast} setSvcSel={setSvcSel}/>}
+          {section==="connections"&&selSvc&&!selSvc.sgw&&<ServicePanel svc={selSvc} tick={tick} onToast={onToast} setSvcSel={setSvcSel}/>}
+          {sgwOpen&&<SgwConnectionDrawer id={sgwOpen} onClose={()=>setSgwOpen(null)} onToast={onToast}/>}
         </div>
       </div>
     </div>
