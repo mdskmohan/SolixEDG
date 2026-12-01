@@ -1997,7 +1997,7 @@ const AGENT_VIS = {
 };
 const agentVisibility = platform => { const p = AGENT_PLATFORM_INFO[platform];
   if(!p) return {l:"Unknown", c:"#94a3b8"};
-  return p.llm==="seen" ? {l:"Full", c:"#16a34a"} : (p.mcp==="seen"||p.mcp==="partial") ? {l:"Tools only", c:"#d97706"} : {l:"Registry only", c:"#64748b"}; };
+  return p.llm==="seen" ? {l:"Full", c:"#16a34a"} : (p.mcp==="seen"||p.mcp==="partial") ? {l:"Tools only", c:"#d97706"} : {l:"Not seen at the gateway", c:"#64748b"}; };
 
 // ── A2A Agent Cards fetched from /.well-known/agent-card.json of approved destinations.
 const AGENT_CARDS = {
