@@ -31858,8 +31858,6 @@ const SgwTrafficPanel = ({onAsset})=>{
 // Connections, where saving publishes a new revision to the replicas.
 // ═══════════════════════════════════════════════════════════════════════════
 const SGW_SETUP_STEPS = ["Deploy","Endpoint","Destinations","Controls","Review"];
-const sgwDefaultName = (env, conns) => { const base = `solix_ai_gateway_${{Production:"prod",Staging:"stg",Development:"dev"}[env]||"gw"}`;
-  let n = base, i = 2; while(conns.some(c=>c.setup.name===n)) n = `${base}_${i++}`; return n; };
 const sgwSlug = v => String(v||"").trim().toLowerCase();
 const sgwSlugOk = v => /^[a-z0-9][a-z0-9-]*$/.test(sgwSlug(v));
 const sgwNum = v => /^\d+$/.test(String(v||""));
@@ -31982,7 +31980,7 @@ const sgwReadiness = (st, replicas, checks) => {
 const SgwDeployStep = ({st, set, replicas, token, onRegenerate, checking, onCheck, nameTaken})=>(<>
   <SgwCard title="Connection">
     <SgwGrid cols={3}>
-      <SLField label="Name">{sgwIn(st.name, v=>set({name:v}), "solix_ai_gateway_prod", true)}</SLField>
+      <SLField label="Name">{sgwIn(st.name, v=>set({name:v}), "e.g. solix_ai_gateway_prod", true)}</SLField>
       <SLField label="Environment"><SLSelect value={st.env} onChange={e=>set({env:e.target.value})} options={["Production","Staging","Development"]}/></SLField>
       <SLField label="Region"><SLSelect value={st.region} onChange={e=>set({region:e.target.value})} options={SGW_REGIONS}/></SLField>
     </SgwGrid>
@@ -32217,8 +32215,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
   const nav = useNav();
   const sg = useSgw();
   const [cur, setCur] = useState(0);
-  const [st, setSt] = useState(()=>({...sgwClone(SGW_SETUP_SEED), name:sgwDefaultName("Production", _sgw.conns), host:"", tlsSecret:""}));
-  const [autoName, setAutoName] = useState(true);
+  const [st, setSt] = useState(()=>({...sgwClone(SGW_SETUP_SEED), name:"", host:"", tlsSecret:""}));
   const [parked, setParked] = useState({servers:[], agents:[]});
   const [tried, setTried] = useState(-1);
   const [replicas, setReplicas] = useState([]);
@@ -32231,9 +32228,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
   // Solix-hosted cannot reach private addresses: those destinations are set aside, and
   // come back if the admin switches to "Your network".
   const set = patch => {
-    if("name" in patch) setAutoName(false);
     let n = {...st, ...patch};
-    if("env" in patch && autoName) n.name = sgwDefaultName(patch.env, sg.conns);
     if(patch.placement==="hosted" && st.placement!=="hosted"){
       const ps = n.servers.filter(x=>sgwIsInternal(x.url)), pa = n.agents.filter(x=>sgwIsInternal(x.url));
       setParked({servers:ps, agents:pa}); n = {...n, servers:n.servers.filter(x=>!ps.includes(x)), agents:n.agents.filter(x=>!pa.includes(x))}; }
@@ -54617,7 +54612,11 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
   const [pullText,    setPullText]    = useState("");
   const [pullResult,  setPullResult]  = useState(null);
   const [yamlResult,  setYamlResult]  = useState(null);
-  const [outPlat,     setOutPlat]     = useState("dbt");
+  const [outPlat,     setOutPlat]     = useState("ossie");
+  const [cfgView,     setCfgView]     = useState("view");   // Configuration: "view" | "sync"
+  const [cfgFile,     setCfgFile]     = useState("");
+  const [syncSrc,     setSyncSrc]     = useState("");
+  const [pullShow,    setPullShow]    = useState(false);
   const [renameFor,   setRenameFor]   = useState(null);  // {kind, obj}
   const [mapFor,  setMapFor]  = useState(null);
 
@@ -54895,240 +54894,150 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
 
 
             {tab==="config" && (()=>{
-              // Which platforms this model is meant to reach. Publishing is the last
-              // thing on this page because it is the last thing in the job.
+              const ctx = {mdl, ents:mEnts, rels:mRels, mets:mMetrics, dims:mDims, facts:mFacts};
+              const odoc = slOssieDoc(ctx);
+              const oerr = slOssieValidate(odoc);
+              const bad  = oerr.filter(e=>e.level==="error");
+              const warn = oerr.filter(e=>e.level==="warning");
+              const gaps = slOssieGaps(ctx);
+              const nFields = (odoc.datasets||[]).reduce((n,d)=>n+(d.fields||[]).length, 0);
+              const fmts = [{v:"ossie", l:`Apache Ossie ${OSSIE_VERSION}`},
+                ...SL_PLAT_LIST.filter(p=>p.k!=="ossie" && SL_ADAPTERS[p.k]).map(p=>({v:p.k, l:`${p.label} · ${p.artifact}`}))];
+              const fmt = SL_ADAPTERS[outPlat] && fmts.some(f=>f.v===outPlat) ? outPlat : "ossie";
+              const files = slBuildArtifacts(fmt, ctx);
+              const file = files.find(f=>f.path===cfgFile) || files[0] || {path:"—", body:""};
+              const isOssie = fmt==="ossie";
+              const editing = isOssie && yamlDraft!==null;
+              const text = editing ? yamlDraft : file.body;
+              const download = () => { const a = document.createElement("a");
+                a.href = URL.createObjectURL(new Blob([text],{type:"text/plain"})); a.download = String(file.path).split("/").pop(); a.click(); };
+              const copy = async () => { try { await navigator.clipboard.writeText(text); onToast&&onToast("Copied","success"); } catch(e){ onToast&&onToast("Copy failed","error"); } };
               const pubTargets = (mdl.targets||[]).filter(t=>t!=="ossie" && (SL_PLATFORMS[t]||{}).adapter==="ready");
-              const srcFile = (slBuildArtifacts("ossie", {mdl, ents:mEnts, rels:mRels, mets:mMetrics, dims:mDims, facts:mFacts})||[])[0] || {path:"—", body:""};
-              const curYaml = yamlDraft!==null ? yamlDraft : srcFile.body;
-              const outFiles = slBuildArtifacts(outPlat, {mdl, ents:mEnts, rels:mRels, mets:mMetrics, dims:mDims, facts:mFacts});
+              const sources = SL_PLAT_LIST.filter(p=>p.adapter!=="none" && p.family!=="interchange" && slConnectionsFor(p.k).length)
+                .map(p=>({v:p.k, l:`${p.label} · ${(sync.connections||{})[p.k] || slConnectionsFor(p.k)[0]}`}));
+              const src = syncSrc || (sources[0]||{}).v || "upload";
+              const compare = (t) => setPullResult(slReadOssie(t, {mdl, ents:mEnts, rels:mRels, dims:mDims, facts:mFacts, metrics:mMetrics}));
+              const read = () => {
+                if(src==="upload"){ document.getElementById("sl-ossie-upload").click(); return; }
+                if(src==="paste"){ compare(pullText); return; }
+                const t = slVendorOssie(src, ctx, vendor); setPullText(t); compare(t);
+              };
+              const accept = () => {
+                setStore(prev=>({...prev,
+                  models:  prev.models.map(m=>m.id===selMdl?{...m,...pullResult.modelPatch, lastSynced:{src, at:new Date().toISOString().slice(0,16).replace("T"," ")}}:m),
+                  entities:prev.entities.map(e=>pullResult.ents.find(x=>x.id===e.id)||e),
+                  rels:    prev.rels.map(r=>pullResult.rels.find(x=>x.id===r.id)||r),
+                  dims:    prev.dims.map(d=>pullResult.dims.find(x=>x.id===d.id)||d),
+                  facts:   prev.facts.map(x=>pullResult.facts.find(y=>y.id===x.id)||x),
+                  metrics: prev.metrics.map(m=>pullResult.metrics.find(x=>x.id===m.id)||m),
+                }));
+                onToast && onToast(`${pullResult.changes.length} change${pullResult.changes.length===1?"":"s"} synced into ${mdl.name}`,"success");
+                setPullResult(null); setPullText(""); setPullShow(false);
+              };
+              const Mono = {width:"100%",boxSizing:"border-box",fontFamily:"ui-monospace,monospace",fontSize:11.5,lineHeight:1.65,color:T.text,
+                background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:10,padding:"14px 16px",outline:"none",resize:"vertical"};
+              const lbl = (t) => <div style={{fontSize:11,fontWeight:600,color:T.textMuted,marginBottom:5}}>{t}</div>;
+              const result = (r, okHead, badHead) => !r ? null : (
+                <div style={{marginTop:12,padding:"12px 14px",borderRadius:9,background:r.ok?"rgba(22,163,74,.07)":T.roseDim,border:`1px solid ${r.ok?T.green+"35":T.rose+"35"}`}}>
+                  <div style={{fontSize:11.5,fontWeight:700,color:r.ok?T.green:T.rose,marginBottom:5}}>{r.ok?okHead:badHead}</div>
+                  {(r.ok?r.changes:r.errors).slice(0,30).map((c,i)=><div key={i} style={{fontSize:11.5,color:T.textSub,lineHeight:1.55}}>· {c}</div>)}
+                  {r.ok && (r.warnings||[]).map((w,i)=><div key={"w"+i} style={{fontSize:11.5,color:T.amber,lineHeight:1.55}}>· {w}</div>)}
+                </div>);
+              const plural = (n, w) => `${n} ${w}${n===1?"":"s"}`;
               return (
-                <div>
-                {(()=>{
-                  const octx = {mdl, ents:mEnts, rels:mRels, mets:mMetrics, dims:mDims, facts:mFacts};
-                  const odoc = slOssieDoc(octx);
-                  const oerr = slOssieValidate(odoc);
-                  const bad  = oerr.filter(e=>e.level==="error");
-                  const warn = oerr.filter(e=>e.level==="warning");
-                  const gaps = slOssieGaps(octx);
-                  const nFields = (odoc.datasets||[]).reduce((n,d)=>n+(d.fields||[]).length, 0);
-                  const dialects = [...new Set((odoc.metrics||[]).flatMap(m=>m.expression.dialects.map(d=>d.dialect)))];
-                  const carried = [
-                    ["datasets",      `${(odoc.datasets||[]).length} — one per table, bound to its physical source`],
-                    ["fields",        `${nFields} — keys, facts and dimensions, each an expression`],
-                    ["relationships", `${(odoc.relationships||[]).length} — declared joins, many side to one side`],
-                    ["metrics",       `${(odoc.metrics||[]).length} — written in ${dialects.length} dialect${dialects.length===1?"":"s"}: ${dialects.join(", ")||"none"}`],
-                    ["ai_context",    "descriptions and every synonym the concepts declare"],
-                  ];
-                  const extended = [
-                    "metric type, grain, window and unit",
-                    "owner, steward and certification",
-                    "cardinality, filter direction and fan-out safety",
-                    "additivity, dimension roles and glossary terms",
-                  ];
-                  return (
-                  <div style={{maxWidth:900}}>
-                    <Card2 style={{marginBottom:16}}><div style={{padding:"14px 16px"}}>
-                      <SH title="The model file"
-                          sub="This model is one file, written in Apache Ossie — the open format Snowflake, dbt, Databricks and Power BI have all agreed to read. Everything on the other tabs is a view of what is in here, and every platform artifact is compiled from it."
-                          />
+                <div style={{maxWidth:960}}>
+                  <div style={{marginBottom:14}}>
+                    <SegTabs tabs={[{key:"view",label:"View & export"},{key:"sync",label:"Reverse sync"}]} active={cfgView} onChange={setCfgView}/>
+                  </div>
 
-                      <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",padding:"10px 13px",borderRadius:9,marginBottom:14,
-                        background: bad.length?T.roseDim:"rgba(22,163,74,.07)",
-                        border:`1px solid ${bad.length?T.rose+"35":T.green+"35"}`}}>
-                        <span style={{fontSize:12.5,fontWeight:700,color:bad.length?T.rose:T.green}}>
-                          {bad.length ? `${bad.length} problem${bad.length===1?"":"s"} — not valid` : "Valid"}
-                        </span>
-                        <span style={{fontSize:11.5,color:T.textMuted,flex:1,minWidth:200}}>
-                          {bad.length
-                            ? "Fix these before this file can be read by anything else."
-                            : `Checked against the published Ossie schema ${OSSIE_VERSION}. Any tool that speaks the standard can read this.`}
-                        </span>
-                        <span style={{fontSize:11,color:T.textMuted,fontFamily:"ui-monospace,monospace"}}>{srcFile.path}</span>
+                  {cfgView==="view" && <>
+                    <Card2 style={{marginBottom:16}}><div style={{padding:"14px 16px"}}>
+                      <div style={{display:"flex",alignItems:"flex-end",gap:10,flexWrap:"wrap",marginBottom:12}}>
+                        <div style={{width:300}}>{lbl("Format")}
+                          <SLSelect value={fmt} onChange={e=>{ setOutPlat(e.target.value); setCfgFile(""); setYamlDraft(null); setYamlResult(null); }} options={fmts}/></div>
+                        {files.length>1 && <div style={{width:260}}>{lbl("File")}
+                          <SLSelect value={file.path} onChange={e=>setCfgFile(e.target.value)} options={files.map(f=>f.path)}/></div>}
+                        <span style={{flex:1}}/>
+                        {isOssie && !editing && <Btn ghost icon={Ic.edit(11)} onClick={()=>{ setYamlDraft(file.body); setYamlResult(null); }}>Edit</Btn>}
+                        <Btn ghost onClick={copy}>Copy</Btn>
+                        <Btn ghost onClick={download}>Download</Btn>
+                        <Btn variant="primary" icon={Ic.branches(12)} onClick={()=>setPubOpen(true)}>Publish</Btn>
+                      </div>
+                      <div style={{display:"flex",alignItems:"center",gap:14,flexWrap:"wrap",padding:"9px 12px",borderRadius:9,marginBottom:12,
+                        background:bad.length?T.roseDim:"rgba(22,163,74,.07)",border:`1px solid ${bad.length?T.rose+"35":T.green+"35"}`}}>
+                        <span style={{fontSize:12,fontWeight:700,color:bad.length?T.rose:T.green}}>{bad.length?plural(bad.length,"problem"):"Valid"}</span>
+                        {[["Tables",(odoc.datasets||[]).length],["Fields",nFields],["Joins",(odoc.relationships||[]).length],["Metrics",(odoc.metrics||[]).length]].map(([k,v])=>
+                          <span key={k} style={{fontSize:11.5,color:T.textMuted}}><b style={{color:T.text}}>{v}</b> {k}</span>)}
+                        <span style={{flex:1}}/>
+                        <span style={{fontSize:11,color:T.textMuted}}>Publish targets</span>
+                        <span style={{fontSize:11.5,color:T.text,fontWeight:600}}>{pubTargets.map(t=>SL_PLATFORMS[t].label).join(", ")||"—"}</span>
+                        <span style={{fontSize:11,color:T.textMuted}}>Last published</span>
+                        <span style={{fontSize:11.5,color:T.text,fontWeight:600}}>{mdl.lastPublished||"—"}</span>
                       </div>
                       {[...bad, ...warn].map((e,i)=>(
                         <div key={i} style={{fontSize:11.5,lineHeight:1.6,color:e.level==="error"?T.rose:T.amber,marginBottom:2}}>
-                          · <span style={{fontFamily:"ui-monospace,monospace"}}>{e.path}</span> — {e.msg}
-                        </div>
-                      ))}
-
-                      <div style={{display:"flex",gap:20,flexWrap:"wrap",padding:"11px 0 13px"}}>
-                        {[["Tables",(odoc.datasets||[]).length],["Fields",nFields],
-                          ["Joins",(odoc.relationships||[]).length],["Metrics",(odoc.metrics||[]).length]].map(([k,v])=>(
-                          <div key={k} style={{display:"flex",alignItems:"baseline",gap:6}}>
-                            <span style={{fontSize:17,fontWeight:700,color:v?T.text:T.textMuted,fontFamily:"'Geist Mono',monospace",lineHeight:1}}>{v}</span>
-                            <span style={{fontSize:11.5,color:T.textMuted}}>{k}</span>
-                          </div>
-                        ))}
-                        <div style={{display:"flex",alignItems:"baseline",gap:6}}>
-                          <span style={{fontSize:11.5,color:T.textMuted}}>written for</span>
-                          <span style={{fontSize:11.5,color:T.text,fontWeight:600}}>{dialects.join(", ")||"nothing yet"}</span>
-                        </div>
-                      </div>
-
-                      <textarea value={curYaml} onChange={e=>{setYamlDraft(e.target.value);setYamlResult(null);}} spellCheck={false}
-                        style={{width:"100%",minHeight:400,boxSizing:"border-box",fontFamily:"ui-monospace,monospace",fontSize:11.5,lineHeight:1.65,
-                          color:T.text,background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:10,padding:"14px 16px",outline:"none",resize:"vertical"}}/>
-                      <div style={{display:"flex",alignItems:"center",gap:10,marginTop:12,flexWrap:"wrap"}}>
-                        <Btn variant="primary" onClick={applyYaml} disabled={yamlDraft===null}>Apply changes</Btn>
-                        <Btn ghost onClick={()=>{setYamlDraft(null);setYamlResult(null);}} disabled={yamlDraft===null}>Revert</Btn>
-                        <span style={{fontSize:11.5,color:T.textMuted}}>
-                          {yamlDraft===null
-                            ? "Edit this and apply, and the tables, fields and metrics on the other tabs change with it."
-                            : "Edited — not applied yet."}
-                        </span>
-                      </div>
-
-                      {yamlResult && <div style={{marginTop:14,padding:"12px 14px",borderRadius:9,
-                        background:yamlResult.ok?"rgba(22,163,74,.07)":T.roseDim,
-                        border:`1px solid ${yamlResult.ok?T.green+"35":T.rose+"35"}`}}>
-                        {!yamlResult.ok && <>
-                          <div style={{fontSize:11.5,fontWeight:700,color:T.rose,marginBottom:5}}>Not applied — {yamlResult.errors.length} problem{yamlResult.errors.length===1?"":"s"}</div>
-                          {yamlResult.errors.map((e,i)=><div key={i} style={{fontSize:11.5,color:T.textSub,lineHeight:1.55}}>· {e}</div>)}
-                        </>}
-                        {yamlResult.ok && <>
-                          <div style={{fontSize:11.5,fontWeight:700,color:T.green,marginBottom:5}}>
-                            {yamlResult.changes.length ? `${yamlResult.changes.length} change${yamlResult.changes.length===1?"":"s"} applied` : "Read cleanly — nothing to change"}
-                          </div>
-                          {yamlResult.changes.map((c,i)=><div key={i} style={{fontSize:11.5,color:T.textSub,lineHeight:1.55}}>· {c}</div>)}
-                          {yamlResult.warnings.map((w,i)=><div key={"w"+i} style={{fontSize:11.5,color:T.amber,lineHeight:1.55}}>· {w}</div>)}
-                        </>}
+                          · <span style={{fontFamily:"ui-monospace,monospace"}}>{e.path}</span> — {e.msg}</div>))}
+                      <textarea value={text} readOnly={!editing} spellCheck={false}
+                        onChange={e=>{ setYamlDraft(e.target.value); setYamlResult(null); }}
+                        style={{...Mono, minHeight:420, background:editing?T.bgSurface:T.bgElevated, borderColor:editing?T.accent:T.border}}/>
+                      {editing && <div style={{display:"flex",alignItems:"center",gap:10,marginTop:10}}>
+                        <Btn variant="primary" onClick={applyYaml}>Apply changes</Btn>
+                        <Btn ghost onClick={()=>{ setYamlDraft(null); setYamlResult(null); }}>Cancel</Btn>
                       </div>}
-
-                      <div style={{marginTop:14,fontSize:11.5,color:T.textMuted,lineHeight:1.6}}>
-                        An edit is checked before anything is touched, so a file with a mistake in it is never half-applied. Anything the file does not mention is left alone rather than deleted.
-                      </div>
+                      {yamlResult && result(yamlResult,
+                        yamlResult.ok && yamlResult.changes.length ? `${plural(yamlResult.changes.length,"change")} applied` : "No changes",
+                        !yamlResult.ok ? `Not applied · ${plural(yamlResult.errors.length,"problem")}` : "")}
                     </div></Card2>
 
-                    {gaps.length>0 && <Card2 style={{marginBottom:16}}><div style={{padding:"14px 16px"}}>
-                      <SH title={`${gaps.length} metric${gaps.length===1?"":"s"} cannot be exported`}
-                          sub="The open format allows one calculation per metric. A metric EDG cannot write as a single calculation is named here rather than exported as something that looks right and is not."/>
-                      <div style={{display:"flex",flexDirection:"column",gap:7}}>
-                        {gaps.map(g=>(
-                          <div key={g.metric.id} style={{display:"flex",alignItems:"flex-start",gap:12,padding:"11px 13px",
-                            background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:9}}>
-                            <span style={{fontSize:9.5,fontWeight:700,textTransform:"uppercase",letterSpacing:"0.05em",
-                              padding:"3px 7px",borderRadius:5,flexShrink:0,marginTop:1,
-                              background:g.level==="blocked"?T.roseDim:T.amberDim,
-                              color:g.level==="blocked"?T.rose:T.amber}}>
-                              {g.level==="blocked"?"blocked":"check"}
-                            </span>
-                            <div style={{minWidth:0}}>
-                              <div style={{fontSize:12.5,fontWeight:600,color:T.text}}>{g.metric.name}</div>
-                              <div style={{fontSize:11.5,color:T.textMuted,lineHeight:1.55,marginTop:2}}>{g.why}</div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                    {gaps.length>0 && <Card2><div style={{padding:"14px 16px"}}>
+                      <SH title={`Not exported · ${gaps.length}`}/>
+                      <OntTable cols={[{l:"Metric",w:"1fr"},{l:"Status",w:".5fr"},{l:"Reason",w:"2.4fr"}]}
+                        rows={gaps.map(g=>({key:g.metric.id, cells:[<span style={{fontWeight:600,color:T.text}}>{g.metric.name}</span>,
+                          <span style={{fontWeight:600,color:g.level==="blocked"?T.rose:T.amber}}>{g.level==="blocked"?"Blocked":"Check"}</span>, g.why]}))}/>
                     </div></Card2>}
+                  </>}
 
-                    <Card2><div style={{padding:"14px 16px"}}>
-                      <SH title="What travels in the file"
-                          sub="The open format covers the modelling. Everything EDG adds on top travels alongside it, under a vendor name the format reserves for exactly that — so a tool that does not understand it ignores it and still gets a working model."/>
-                      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:22}}>
-                        <div>
-                          <div style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:"0.07em",marginBottom:8}}>Understood by every tool</div>
-                          {carried.map(([k,v])=>(
-                            <div key={k} style={{fontSize:11.5,color:T.textSub,lineHeight:1.65,marginBottom:3}}>
-                              <span style={{fontFamily:"ui-monospace,monospace",color:T.text}}>{k}</span> · {v}
-                            </div>
-                          ))}
-                        </div>
-                        <div>
-                          <div style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:"0.07em",marginBottom:8}}>Added by EDG, carried alongside</div>
-                          {extended.map(t=>(
-                            <div key={t} style={{fontSize:11.5,color:T.textSub,lineHeight:1.65,marginBottom:3}}>· {t}</div>
-                          ))}
-                        </div>
-                      </div>
-                    </div></Card2>
-                  </div>);
-                })()}
-
-                <div style={{maxWidth:900}}>
-                  <Card2><div style={{padding:"14px 16px"}}>
-                  <SH title="Bring a model in"
-                      sub="Read a semantic model out of one of your connections and see it as the same open-format file at the top of this page — a Snowflake semantic view, a dbt project, a Power BI dataset, all in one shape. Or upload a file from any tool that speaks the format. EDG checks it, tells you exactly what it would change, and changes nothing until you accept."/>
-                  <div style={{display:"flex",gap:8,marginBottom:10,flexWrap:"wrap",alignItems:"center"}}>
-                    {SL_PLAT_LIST.filter(p=>p.adapter!=="none" && p.family!=="interchange" && slConnectionsFor(p.k).length).map(p=>{
-                      const conn = (sync.connections||{})[p.k] || slConnectionsFor(p.k)[0];
-                      return (
-                        <Btn key={p.k} small title={`Read the semantic model out of ${conn}`}
-                          onClick={()=>{ setPullText(slVendorOssie(p.k, {mdl, ents:mEnts, rels:mRels, mets:mMetrics, dims:mDims, facts:mFacts}, vendor)); setPullResult(null); }}>
-                          Read {p.label}
-                        </Btn>
-                      );
-                    })}
-                    <span style={{width:1,height:20,background:T.border}}/>
-                    {/* A file from a tool EDG has no connection to is still a model it can read. */}
-                    <Btn small onClick={()=>document.getElementById("sl-ossie-upload").click()}>Upload a file</Btn>
-                    <input id="sl-ossie-upload" type="file" accept=".yaml,.yml,.json,.txt" style={{display:"none"}}
-                      onChange={e=>{
-                        const file = e.target.files && e.target.files[0]; if(!file) return;
-                        const reader = new FileReader();
-                        reader.onload = () => { setPullText(String(reader.result||"")); setPullResult(null);
-                          onToast && onToast(`${file.name} loaded — nothing changes until you accept`,"success"); };
-                        reader.onerror = () => onToast && onToast("Could not read that file","error");
-                        reader.readAsText(file);
-                        e.target.value = "";
-                      }}/>
-                    {pullText!=="" && <Btn small ghost onClick={()=>{setPullText("");setPullResult(null);}}>Clear</Btn>}
-                  </div>
-                  <textarea value={pullText} onChange={e=>{setPullText(e.target.value);setPullResult(null);}} spellCheck={false}
-                    placeholder={`# Read a connection above, upload a file, or paste one here.
-# Apache Ossie ${OSSIE_VERSION} — the same format the Source tab shows.`}
-                    style={{width:"100%",minHeight:190,boxSizing:"border-box",fontFamily:"ui-monospace,monospace",fontSize:11.5,lineHeight:1.65,
-                      color:T.text,background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:10,padding:"14px 16px",outline:"none",resize:"vertical"}}/>
-                  <div style={{display:"flex",alignItems:"center",gap:10,marginTop:12,flexWrap:"wrap"}}>
-                    <Btn onClick={()=>setPullResult(slReadOssie(pullText, {mdl, ents:mEnts, rels:mRels, dims:mDims, facts:mFacts, metrics:mMetrics}))}
-                      disabled={!pullText.trim()}>See what would change</Btn>
-                    <Btn variant="primary" disabled={!pullResult || !pullResult.ok || !pullResult.changes.length}
-                      onClick={()=>{
-                        setStore(prev=>({...prev,
-                          models:  prev.models.map(m=>m.id===selMdl?{...m,...pullResult.modelPatch}:m),
-                          entities:prev.entities.map(e=>pullResult.ents.find(x=>x.id===e.id)||e),
-                          rels:    prev.rels.map(r=>pullResult.rels.find(x=>x.id===r.id)||r),
-                          dims:    prev.dims.map(d=>pullResult.dims.find(x=>x.id===d.id)||d),
-                          facts:   prev.facts.map(x=>pullResult.facts.find(y=>y.id===x.id)||x),
-                          metrics: prev.metrics.map(m=>pullResult.metrics.find(x=>x.id===m.id)||m),
-                        }));
-                        onToast && onToast(`${pullResult.changes.length} change${pullResult.changes.length===1?"":"s"} pulled in`,"success");
-                        setPullResult(null); setPullText("");
-                      }}>
-                      Accept {pullResult && pullResult.ok ? `${pullResult.changes.length} change${pullResult.changes.length===1?"":"s"}` : "changes"}
-                    </Btn>
-                  </div>
-                  {pullResult && <div style={{marginTop:14,padding:"12px 14px",borderRadius:9,
-                    background:pullResult.ok?"rgba(22,163,74,.07)":T.roseDim,
-                    border:`1px solid ${pullResult.ok?T.green+"35":T.rose+"35"}`}}>
-                    {!pullResult.ok && <>
-                      <div style={{fontSize:11.5,fontWeight:700,color:T.rose,marginBottom:5}}>Not a valid model file — {pullResult.errors.length} problem{pullResult.errors.length===1?"":"s"}</div>
-                      {pullResult.errors.slice(0,12).map((e,i)=><div key={i} style={{fontSize:11.5,color:T.textSub,lineHeight:1.55}}>· {e}</div>)}
-                    </>}
-                    {pullResult.ok && <>
-                      <div style={{fontSize:11.5,fontWeight:700,color:T.green,marginBottom:5}}>
-                        {pullResult.changes.length ? `${pullResult.changes.length} change${pullResult.changes.length===1?"":"s"} to accept` : "Valid, and it says exactly what this model already says"}
-                      </div>
-                      {pullResult.changes.map((c,i)=><div key={i} style={{fontSize:11.5,color:T.textSub,lineHeight:1.55}}>· {c}</div>)}
-                    </>}
-                  </div>}
-                  </div></Card2>
-
-                  <Card2 style={{marginTop:16}}><div style={{padding:"14px 16px"}}>
-                  <SH title="Publish"
-                      sub="Send this model out to the platforms that read it. EDG compiles the file above into each one's own shape and opens a change set — it never writes to a platform directly."/>
-                  <div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
-                    <div style={{flex:1,minWidth:260}}>
-                      <div style={{fontSize:11.5,color:T.textSub,lineHeight:1.6}}>
-                        {pubTargets.length===0
-                          ? <>No publish targets yet. Add one with <b style={{color:T.text}}>Edit details</b> on the model header, then publish from here.</>
-                          : <>Goes to {pubTargets.map((t,i)=><span key={t}>{i?", ":""}<b style={{color:T.text}}>{SL_PLATFORMS[t].label}</b></span>)}. You pick the connection and the terms on the way out.</>}
-                      </div>
-                      {mdl.lastPublished && <div style={{fontSize:11,color:T.textMuted,marginTop:5}}>Last published {mdl.lastPublished}.</div>}
+                  {cfgView==="sync" && <Card2><div style={{padding:"14px 16px"}}>
+                    <div style={{display:"flex",alignItems:"flex-end",gap:10,flexWrap:"wrap",marginBottom:12}}>
+                      <div style={{width:340}}>{lbl("Source")}
+                        <SLSelect value={src} onChange={e=>{ setSyncSrc(e.target.value); setPullResult(null); setPullText(""); setPullShow(false); }}
+                          options={[...sources, {v:"upload", l:"Upload a file"}, {v:"paste", l:"Paste a file"}]}/></div>
+                      <Btn variant="primary" onClick={read} disabled={src==="paste" && !pullText.trim()}>
+                        {src==="upload"?"Choose file":src==="paste"?"Compare":"Read from source"}</Btn>
+                      <input id="sl-ossie-upload" type="file" accept=".yaml,.yml,.json,.txt" style={{display:"none"}}
+                        onChange={e=>{
+                          const f = e.target.files && e.target.files[0]; if(!f) return;
+                          const reader = new FileReader();
+                          reader.onload = () => { const t = String(reader.result||""); setPullText(t); compare(t); };
+                          reader.onerror = () => onToast && onToast("Could not read that file","error");
+                          reader.readAsText(f); e.target.value = "";
+                        }}/>
+                      <span style={{flex:1}}/>
+                      <span style={{fontSize:11,color:T.textMuted}}>Last synced</span>
+                      <span style={{fontSize:11.5,color:T.text,fontWeight:600}}>{mdl.lastSynced ? `${mdl.lastSynced.at} · ${(SL_PLATFORMS[mdl.lastSynced.src]||{}).label||"File"}` : "—"}</span>
                     </div>
-                    <Btn variant="primary" icon={Ic.branches(12)} onClick={()=>setPubOpen(true)}>Publish</Btn>
-                  </div>
-                  </div></Card2>
-                </div>
+
+                    {(pullShow || src==="paste") && <textarea value={pullText} onChange={e=>{ setPullText(e.target.value); setPullResult(null); }} spellCheck={false}
+                      readOnly={src!=="paste"} placeholder={`Apache Ossie ${OSSIE_VERSION} file`} style={{...Mono, minHeight:220, marginBottom:4}}/>}
+
+                    {!pullResult && src!=="paste" && <div style={{padding:"28px 0",textAlign:"center",fontSize:12.5,color:T.textMuted,border:`1px dashed ${T.border}`,borderRadius:10}}>
+                      Nothing read yet</div>}
+
+                    {pullResult && <>
+                      {!pullResult.ok
+                        ? result(pullResult, "", `Not a valid model file · ${plural(pullResult.errors.length,"problem")}`)
+                        : pullResult.changes.length===0
+                          ? <div style={{padding:"14px",fontSize:12.5,color:T.green,fontWeight:600,background:"rgba(22,163,74,.07)",border:`1px solid ${T.green}35`,borderRadius:9}}>In sync · no changes</div>
+                          : <OntTable cols={[{l:"#",w:".15fr"},{l:`Incoming changes · ${pullResult.changes.length}`,w:"3fr"}]}
+                              rows={pullResult.changes.map((c,i)=>({key:i, cells:[<span style={{color:T.textMuted}}>{i+1}</span>, c]}))}/>}
+                      <div style={{display:"flex",alignItems:"center",gap:10,marginTop:12}}>
+                        {pullResult.ok && pullResult.changes.length>0 && <Btn variant="primary" onClick={accept}>Accept {plural(pullResult.changes.length,"change")}</Btn>}
+                        <Btn ghost onClick={()=>{ setPullResult(null); if(src!=="paste") setPullText(""); setPullShow(false); }}>Discard</Btn>
+                        <span style={{flex:1}}/>
+                        {src!=="paste" && pullText && <Btn small ghost onClick={()=>setPullShow(v=>!v)}>{pullShow?"Hide source file":"Show source file"}</Btn>}
+                      </div>
+                    </>}
+                  </div></Card2>}
                 </div>
               );
             })()}
