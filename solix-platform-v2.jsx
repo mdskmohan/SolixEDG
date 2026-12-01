@@ -3659,10 +3659,14 @@ const GlTermGraphTab = (props) => {
   return <GlTermRelationsTab {...props} view={view}
     toolbar={<SegTabs tabs={[{key:"graph",label:"Graph"},{key:"list",label:"List"}]} active={view} onChange={setView}/>}/>;
 };
-const GlTermRelationsTab = ({term, terms, glossaries, canEdit, me, onOpenTerm, onToast, patchTerm, view="list", toolbar}) => {
+const GlTermRelationsTab = ({term, terms, glossaries, canEdit, me, onOpenTerm, onToast, patchTerm, slStore, onNav, view="list", toolbar}) => {
+  useOnt();
   const all = glRelTerms(terms);
   const t = all.find(x=>x.id===term.id) || term;
   const rows = GLG.relationsOf(t, all);
+  const assets = glLinkedRows(term, slStore||{});
+  const [kind, setKind] = useState("all");   // all | terms | assets
+  const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
   const [f, setF] = useState({type:"related", to:"", note:""});
   const err = adding ? GLG.checkRelation(t, all, f) : null;
@@ -3691,21 +3695,35 @@ const GlTermRelationsTab = ({term, terms, glossaries, canEdit, me, onOpenTerm, o
     <div>
       <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
         {toolbar}
-        <span style={{fontSize:12,color:T.textMuted}}>{rows.length} relationship{rows.length===1?"":"s"}</span>
+        {view==="list" && <SegTabs tabs={[{key:"all",label:"All",count:rows.length+assets.length},{key:"terms",label:"Terms",count:rows.length},{key:"assets",label:"Assets",count:assets.length}]} active={kind} onChange={setKind}/>}
+        {view==="list" && <div style={{width:240}}><Input2 placeholder="Search…" value={q} onChange={e=>setQ(e.target.value)} icon={Ic.search(12)}/></div>}
         <span style={{flex:1}}/>
+        <Btn icon={Ic.plus(10)} onClick={()=>onToast&&onToast("Open the catalog to link an asset","success")}>Link asset</Btn>
         <Btn variant="primary" icon={Ic.plus(10)} onClick={()=>setAdding(true)} disabled={(t.status||t.cert)==="Deprecated"}>Add relationship</Btn>
       </div>
-      {view==="graph" ? <KgObjectTab ids={[`term:${t.id}`]} name={t.term}/> :
-      <OntTable empty="No relationships yet" onRow={r=>onOpenTerm&&onOpenTerm(r.r.other.id)}
-        cols={[{l:"Relationship",w:"1.1fr"},{l:"Term",w:"1.2fr"},{l:"Glossary",w:"1fr"},{l:"Note",w:"1.6fr"},{l:"Status",w:".8fr"},{l:"",w:"1.1fr"}]}
-        rows={rows.map(r=>({key:r.key, r, cells:[
+      {view==="graph" ? <KgObjectTab ids={[`term:${t.id}`]} name={t.term}/> : (()=>{
+        const match = (txt) => !q || txt.toLowerCase().includes(q.toLowerCase());
+        const openAsset = (a) => {
+          if(a.object==="Ontology"){ _ontJump = {id:a.ont.id, tab:"classes"}; onNav&&onNav("ontologies"); }
+          else if(a.object==="Semantic model") onNav&&onNav("semanticlayer");
+        };
+        const termRows = kind==="assets" ? [] : rows.filter(r=>match(`${r.label} ${r.other.term} ${gName(r.other.glossary)} ${r.note||""}`)).map(r=>({key:r.key, open:()=>onOpenTerm&&onOpenTerm(r.other.id), cells:[
           <span style={{display:"inline-flex",alignItems:"center",gap:6}}><span style={{width:8,height:8,borderRadius:2,background:GL_REL_C[r.type]||T.textMuted}}/>{r.label}</span>,
-          <span style={{fontWeight:600,color:T.text}}>{r.other.term}</span>, gName(r.other.glossary), r.note||"—",
+          <div><div style={{fontWeight:600,color:T.text}}>{r.other.term}</div>{r.note && <div style={{fontSize:11,color:T.textMuted}}>{r.note}</div>}</div>,
+          "Term", gName(r.other.glossary),
           <span style={{fontWeight:600,color:r.status==="proposed"?T.amber:T.green}}>{r.status==="proposed"?"Pending":"Approved"}</span>,
           <span onClick={e=>e.stopPropagation()} style={{display:"flex",gap:6,justifyContent:"flex-end"}}>
             {r.status==="proposed" && canEdit && <><Btn small ghost onClick={()=>decide(r,false)}>Reject</Btn><Btn small onClick={()=>decide(r,true)}>Approve</Btn></>}
             {(canEdit || (r.status==="proposed" && r.rel && r.rel.by===me)) && <Btn small ghost onClick={()=>remove(r)}>Remove</Btn>}
-          </span>]}))}/>}
+          </span>]}));
+        const assetRows = kind==="terms" ? [] : assets.filter(a=>match(`${a.name} ${a.type} ${a.object} ${a.where}`)).map(a=>({key:"as_"+a.key, open:()=>openAsset(a), cells:[
+          <span style={{display:"inline-flex",alignItems:"center",gap:6}}><span style={{width:8,height:8,borderRadius:2,background:"#0ea5e9"}}/>Used in</span>,
+          <span style={{fontWeight:600,color:T.text}}>{a.name}</span>,
+          a.type, `${a.object} · ${a.where}`, "—", ""]}));
+        return <OntTable empty={kind==="assets"?"No linked assets yet":kind==="terms"?"No term relationships yet":"No relationships yet"} onRow={r=>r.open()}
+          cols={[{l:"Relationship",w:"1fr"},{l:"Name",w:"1.6fr"},{l:"Type",w:".7fr"},{l:"In",w:"1.4fr"},{l:"Status",w:".7fr"},{l:"",w:"1.1fr"}]}
+          rows={[...termRows, ...assetRows]}/>;
+      })()}
       {adding && <OntDrawerShell title={`Add relationship · ${t.term}`} width={520} onClose={()=>setAdding(false)} footer={<>
           <span style={{flex:1,fontSize:11.5,color:err?T.rose:T.textMuted}}>{f.to?(err||""):""}</span>
           <Btn ghost onClick={()=>setAdding(false)}>Cancel</Btn><Btn variant="primary" disabled={!!err} onClick={save}>Add</Btn></>}>
@@ -3740,55 +3758,6 @@ const glLinkedTo = (term, slStore, k) => {
   if(!k || k==="all") return true;
   const objs = new Set(glLinkedRows(term, slStore||{}).map(r=>r.object));
   return k==="none" ? objs.size===0 : objs.has(k);
-};
-const GlTermLinkedTab = ({term, slStore, onNav, onToast}) => {
-  useOnt();
-  const rows = glLinkedRows(term, slStore);
-  const [q, setQ] = useState("");
-  const [open, setOpen] = useState(false);
-  const [objs, setObjs] = useState([]);
-  const [types, setTypes] = useState([]);
-  const allObjs = [...new Set(rows.map(r=>r.object))], allTypes = [...new Set(rows.map(r=>r.type))].sort();
-  const shown = rows.filter(r=>(!objs.length || objs.includes(r.object)) && (!types.length || types.includes(r.type))
-    && (!q || `${r.name} ${r.type} ${r.where}`.toLowerCase().includes(q.toLowerCase())));
-  const active = objs.length + types.length;
-  const tog = (list, set, v) => set(list.includes(v) ? list.filter(x=>x!==v) : [...list, v]);
-  const Group = ({h, items, sel, set}) => (
-    <div style={{marginBottom:10}}>
-      <div style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:".05em",marginBottom:6}}>{h}</div>
-      {items.map(v=>(
-        <label key={v} style={{display:"flex",alignItems:"center",gap:8,padding:"4px 0",fontSize:12.5,color:T.text,cursor:"pointer"}}>
-          <input type="checkbox" checked={sel.includes(v)} onChange={()=>tog(sel, set, v)}/>{v}
-          <span style={{marginLeft:"auto",fontSize:11,color:T.textMuted}}>{rows.filter(r=>(h==="Object"?r.object:r.type)===v).length}</span></label>))}
-    </div>);
-  const openRow = (r) => {
-    if(r.object==="Ontology"){ _ontJump = {id:r.ont.id, tab:"classes"}; onNav&&onNav("ontologies"); }
-    else if(r.object==="Semantic model") onNav&&onNav("semanticlayer");
-  };
-  return (
-    <div>
-      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}>
-        <div style={{width:300}}><Input2 placeholder="Search linked assets…" value={q} onChange={e=>setQ(e.target.value)} icon={Ic.search(12)}/></div>
-        <div style={{position:"relative"}}>
-          <button onClick={()=>setOpen(v=>!v)} title="Filter"
-            style={{height:34,padding:"0 10px",borderRadius:8,background:active?T.accentDim:T.bgSurface,border:`1px solid ${active?T.accent:T.border}`,color:active?T.accent:T.textSub,cursor:"pointer",display:"flex",alignItems:"center",gap:6,fontSize:12,fontWeight:600,fontFamily:"inherit"}}>
-            {Ic.filter(13)}{active?<span>{active}</span>:null}</button>
-          {open && <div style={{position:"absolute",top:"calc(100% + 6px)",left:0,zIndex:50,width:260,background:T.bgSurface,border:`1px solid ${T.borderLight}`,borderRadius:10,boxShadow:"0 18px 40px rgba(15,23,42,.2)",padding:12}}>
-            <Group h="Object" items={allObjs} sel={objs} set={setObjs}/>
-            <Group h="Type" items={allTypes} sel={types} set={setTypes}/>
-            <div style={{display:"flex",gap:8,paddingTop:8,borderTop:`1px solid ${T.border}`}}>
-              <Btn small ghost onClick={()=>{ setObjs([]); setTypes([]); }}>Clear</Btn><span style={{flex:1}}/><Btn small onClick={()=>setOpen(false)}>Done</Btn>
-            </div>
-          </div>}
-        </div>
-        <span style={{fontSize:12,color:T.textMuted}}>{shown.length} of {rows.length}</span>
-        <span style={{flex:1}}/>
-        <Btn icon={Ic.plus(10)} onClick={()=>onToast&&onToast("Open the catalog to link an asset","success")}>Link asset</Btn>
-      </div>
-      <OntTable empty={rows.length?"No linked assets match":"No linked assets yet"} onRow={r=>openRow(r.r)}
-        cols={[{l:"Name",w:"1.6fr"},{l:"Type",w:".8fr"},{l:"Object",w:".9fr"},{l:"In",w:"1.4fr"}]}
-        rows={shown.map(r=>({key:r.key, r, cells:[<span style={{fontWeight:600,color:T.text}}>{r.name}</span>, r.type, r.object, r.where]}))}/>
-    </div>);
 };
 const GlossaryView = ({onToast, deepLinkTermId}) => {
   const {role:gvRole, roleCfg:gvRoleCfg} = useRole();
@@ -4681,8 +4650,8 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
             {/* Deprecation banner */}
             {term.status==="Deprecated"&&term.deprecationReason&&(<div style={{margin:"0 0 8px",padding:"8px 14px",background:"rgba(124,58,237,.06)",border:"1px solid rgba(124,58,237,.25)",borderRadius:8,fontSize:12.5,color:"#7c3aed",lineHeight:1.5}}><strong>Deprecated: </strong>{term.deprecationReason}</div>)}
             <div style={{display:"flex",gap:0,marginBottom:-1}}>
-              {[{id:"overview",l:"Overview"},{id:"graph",l:`Relationships (${GLG.relationsOf((glRelTerms(terms).find(x=>x.id===term.id)||term), glRelTerms(terms)).length})`},
-                {id:"assets",l:`Linked Assets (${glLinkedRows(term, slStore).length})`},{id:"conversations",l:"Activity"},{id:"auditlog",l:`Audit Log (${(term.auditLog||[]).length})`}].map(tab=>(
+              {[{id:"overview",l:"Overview"},{id:"graph",l:`Relationships (${GLG.relationsOf((glRelTerms(terms).find(x=>x.id===term.id)||term), glRelTerms(terms)).length + glLinkedRows(term, slStore).length})`},
+                {id:"conversations",l:"Activity"},{id:"auditlog",l:`Audit Log (${(term.auditLog||[]).length})`}].map(tab=>(
                 <button key={tab.id} onClick={()=>setTermTab(tab.id)} style={{padding:"8px 18px",background:"transparent",border:"none",borderBottom:`2px solid ${termTab===tab.id?T.accent:"transparent"}`,color:termTab===tab.id?T.text:T.textMuted,fontSize:13,fontWeight:termTab===tab.id?600:400,cursor:"pointer",transition:"all .12s"}}>{tab.l}</button>
               ))}
             </div>
@@ -4715,9 +4684,8 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
                 {term.readme?<p style={{fontSize:13.5,color:T.textSub,lineHeight:1.75,margin:0}}>{term.readme}</p>:<div style={{fontSize:13,color:T.textMuted,fontStyle:"italic"}}>No notes yet.</div>}
               </div>
             )}
-            {termTab==="assets"&&<GlTermLinkedTab term={term} slStore={slStore} onNav={glNav} onToast={onToast}/>}
             {/* Activity tab is hidden for now (Sprint 7); its content stays so it can be switched back on from the tab list above. */}
-            {termTab==="graph"&&<GlTermGraphTab term={term} terms={terms} glossaries={glossaries} canEdit={canSetTermStatus(term)} me={meHandle} onOpenTerm={goToTerm} onToast={onToast} patchTerm={patchTerm}/>}
+            {termTab==="graph"&&<GlTermGraphTab term={term} terms={terms} glossaries={glossaries} canEdit={canSetTermStatus(term)} me={meHandle} onOpenTerm={goToTerm} onToast={onToast} patchTerm={patchTerm} slStore={slStore} onNav={glNav}/>}
             {termTab==="conversations"&&<ConversationsPanel objKey={`term:${term.id}`} onToast={onToast}/>}
             {termTab==="activity"&&(<div style={{maxWidth:680}}><div style={{background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:10,padding:"14px",marginBottom:16}}><div style={{fontSize:12.5,fontWeight:600,color:T.textSub,marginBottom:8}}>Add a comment</div><textarea value={commentText} onChange={e=>setCommentText(e.target.value)} placeholder="Use @mention to tag teammates…" rows={3} style={{width:"100%",padding:"8px 10px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:7,color:T.text,fontSize:12.5,resize:"none",outline:"none",fontFamily:"inherit",lineHeight:1.55,boxSizing:"border-box"}} onFocus={e=>e.target.style.borderColor=T.accent} onBlur={e=>e.target.style.borderColor=T.border}/><div style={{display:"flex",justifyContent:"flex-end",marginTop:8}}><button onClick={()=>addComment(term.id)} disabled={!commentText.trim()} style={{padding:"6px 16px",borderRadius:7,background:commentText.trim()?T.accent:"rgba(238,36,36,.2)",border:"none",color:"#fff",fontSize:12,fontWeight:600,cursor:commentText.trim()?"pointer":"default"}}>Post</button></div></div><div style={{display:"flex",flexDirection:"column",gap:8}}>{term.activity.map((act,i)=>(<div key={i} style={{display:"flex",gap:12,padding:"12px 14px",background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:9}}><div style={{width:30,height:30,borderRadius:8,background:T.accentDim,border:`1px solid ${T.accent}33`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:9.5,fontWeight:700,color:T.accent,flexShrink:0}}>{act.avatar}</div><div style={{flex:1}}><div style={{display:"flex",alignItems:"baseline",gap:6}}><span style={{fontSize:13,fontWeight:600,color:T.text}}>{act.user}</span><span style={{fontSize:11,color:T.textMuted}}>{act.time}</span></div><div style={{fontSize:13,color:act.isComment?T.text:T.textSub,marginTop:3,lineHeight:1.55}}>{act.action}</div></div></div>))}{term.activity.length===0&&<div style={{textAlign:"center",padding:"32px 0",color:T.textMuted,fontSize:13}}>No activity yet.</div>}</div></div>)}
             {termTab==="auditlog"&&(
@@ -4821,7 +4789,7 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
             {/* LINKED ASSETS */}
             <div style={{padding:"16px",borderBottom:`1px solid ${T.border}`}}>
               <SideLabel ch="Linked Assets"/>
-              <button onClick={()=>setTermTab("assets")} style={{fontSize:13,fontWeight:700,color:T.accent,background:"none",border:"none",cursor:"pointer",padding:0}}>
+              <button onClick={()=>setTermTab("graph")} style={{fontSize:13,fontWeight:700,color:T.accent,background:"none",border:"none",cursor:"pointer",padding:0}}>
                 {term.linked} assets →
               </button>
             </div>
