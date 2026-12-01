@@ -3566,7 +3566,7 @@ const glDownloadSkos = (glossary, fmt) => {
 // older related terms and vocabulary links are read in once.
 const glRelTerms = (terms) => terms.map(t => t.relations ? t : {...t, relations: GLG.legacyRelations(t, _slState.crels||[])});
 const GL_REL_C = {broader:"#7c3aed", related:"#94a3b8", sameAs:"#0891b2", closeMatch:"#0891b2", calculatedFrom:"#16a34a", replacedBy:"#d97706"};
-// One Graph tab: the term's relationships drawn as a graph, or listed to add and approve.
+// One Relationships tab: the term's relationships drawn as a graph, or listed to add and approve.
 const GlTermGraphTab = (props) => {
   const [view, setView] = useState("graph");
   return <GlTermRelationsTab {...props} view={view}
@@ -4594,7 +4594,7 @@ const GlossaryView = ({onToast, deepLinkTermId}) => {
             {/* Deprecation banner */}
             {term.status==="Deprecated"&&term.deprecationReason&&(<div style={{margin:"0 0 8px",padding:"8px 14px",background:"rgba(124,58,237,.06)",border:"1px solid rgba(124,58,237,.25)",borderRadius:8,fontSize:12.5,color:"#7c3aed",lineHeight:1.5}}><strong>Deprecated: </strong>{term.deprecationReason}</div>)}
             <div style={{display:"flex",gap:0,marginBottom:-1}}>
-              {[{id:"overview",l:"Overview"},{id:"graph",l:`Graph (${GLG.relationsOf((glRelTerms(terms).find(x=>x.id===term.id)||term), glRelTerms(terms)).length})`},
+              {[{id:"overview",l:"Overview"},{id:"graph",l:`Relationships (${GLG.relationsOf((glRelTerms(terms).find(x=>x.id===term.id)||term), glRelTerms(terms)).length})`},
                 {id:"assets",l:`Linked Assets (${glLinkedRows(term, slStore).length})`},{id:"conversations",l:"Activity"},{id:"auditlog",l:`Audit Log (${(term.auditLog||[]).length})`}].map(tab=>(
                 <button key={tab.id} onClick={()=>setTermTab(tab.id)} style={{padding:"8px 18px",background:"transparent",border:"none",borderBottom:`2px solid ${termTab===tab.id?T.accent:"transparent"}`,color:termTab===tab.id?T.text:T.textMuted,fontSize:13,fontWeight:termTab===tab.id?600:400,cursor:"pointer",transition:"all .12s"}}>{tab.l}</button>
               ))}
@@ -31895,6 +31895,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
         {formErr&&<span style={{fontSize:11.5,color:T.textMuted}}>{formErr}</span>}
       </div>
     </div>);
+  const nameCol = (name, sub) => <div style={{width:250,minWidth:0}}><div style={{...akgMono,color:T.text}}>{name}</div><div style={{fontSize:11,color:T.textMuted,marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={sub}>{sub}</div></div>;
   const RemoveBtn = ({onClick, label})=><SgwIconBtn icon={Ic.trash(13)} title={`Remove ${label}`} onClick={onClick}/>;
   const Url = ({children})=><span style={{...akgMono,color:T.textSub}}>{children}</span>;
 
@@ -31938,7 +31939,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
               <div style={{fontSize:12,color:T.textSub,marginTop:4}}>{st.replicas.length} replicas · {st.env} · {st.region}</div>
             </div>
             <SgwCard title="Endpoints for agents">
-              {eps.map((e,i)=>(<SgwRow key={e.id} last={i===eps.length-1}><SgwKindPill k={e.kind}/><span style={{...akgMono,width:220}}>{e.kind==="llm"?e.target:e.id}</span><Url>{base}{e.path}</Url></SgwRow>))}
+              {eps.map((e,i)=>(<SgwRow key={e.id} last={i===eps.length-1}><SgwKindPill k={e.kind}/><span style={{...akgMono,width:220}}>{e.kind==="llm"?e.target:e.id.replace(/^(mcp|a2a)-/,"")}</span><Url>{base}{e.path}</Url></SgwRow>))}
             </SgwCard>
             <SgwCard title="Next">
               <SgwRow><span style={{flex:1}}>Register agents and bind their workload identity</span><Btn small variant="primary" onClick={()=>{ onDone(st.name); nav&&nav("agents"); }}>Register an agent</Btn></SgwRow>
@@ -31998,7 +31999,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
             <SgwCard title={`LLM models · ${st.models.length}`} action={<Btn small ghost icon={Ic.plus(11)} onClick={()=>openAdd("model")}>Add model</Btn>}>
               {st.models.length===0&&adding!=="model"&&<div style={{fontSize:12.5,color:T.textMuted}}>No models</div>}
               {st.models.map((m,i)=>(<SgwRow key={m.name} last={i===st.models.length-1}>
-                <SgwKindPill k="llm"/><span style={{...akgMono,width:220}}>{m.name}</span><span style={{width:120,color:T.textSub}}>{sgwProv(m.provider).l}</span>
+                <SgwKindPill k="llm"/>{nameCol(m.name, sgwProv(m.provider).l)}
                 <span style={{flex:1}}><Url>{m.apiKey||`Cloud identity · ${m.region}`}</Url></span>
                 <RemoveBtn label={m.name} onClick={()=>up({models:st.models.filter(x=>x!==m)})}/></SgwRow>))}
               {st.models.length>0&&<div style={{fontSize:11.5,color:T.textMuted,marginTop:8}}>Agents call <Url>{base}/v1</Url> and name the model in the request</div>}
@@ -32007,19 +32008,16 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
             <SgwCard title={`MCP servers · ${st.servers.length}`} action={<Btn small ghost icon={Ic.plus(11)} onClick={()=>openAdd("server")}>Add server</Btn>}>
               {st.servers.length===0&&adding!=="server"&&<div style={{fontSize:12.5,color:T.textMuted}}>No servers</div>}
               {st.servers.map((s,i)=>(<SgwRow key={s.name} last={i===st.servers.length-1}>
-                <SgwKindPill k="mcp"/><span style={{...akgMono,width:120}}>{s.name}</span>
-                <span style={{flex:1,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}><Url>{base}/mcp/{s.name}</Url></span>
-                <span style={{fontSize:11.5,color:T.textMuted,width:150,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={s.url}>→ {s.url.replace(/^https?:\/\//,"")}</span>
-                <span style={{fontSize:11.5,color:T.textMuted,width:96}}>{s.auth==="passthrough"?"Caller's token":"Service secret"}</span>
+                <SgwKindPill k="mcp"/>{nameCol(s.name, `→ ${s.url.replace(/^https?:\/\//,"")} · ${s.auth==="passthrough"?"Caller's token":"Service secret"}`)}
+                <span style={{flex:1,minWidth:0}}><Url>{base}/mcp/{s.name}</Url></span>
                 <RemoveBtn label={s.name} onClick={()=>up({servers:st.servers.filter(x=>x!==s)})}/></SgwRow>))}
               {addForm("server")}
             </SgwCard>
             <SgwCard title={`Agents (A2A) · ${st.agents.length}`} action={<Btn small ghost icon={Ic.plus(11)} onClick={()=>openAdd("agent")}>Add agent</Btn>}>
               {st.agents.length===0&&adding!=="agent"&&<div style={{fontSize:12.5,color:T.textMuted}}>No agents</div>}
               {st.agents.map((a,i)=>(<SgwRow key={a.name} last={i===st.agents.length-1}>
-                <SgwKindPill k="a2a"/><span style={{...akgMono,width:120}}>{a.name}</span>
-                <span style={{flex:1}}><Url>{base}/a2a/{a.name}</Url></span>
-                <span style={{fontSize:11.5,color:T.textMuted,width:246,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={a.url}>→ {a.url.replace(/^https?:\/\//,"")}</span>
+                <SgwKindPill k="a2a"/>{nameCol(a.name, `→ ${a.url.replace(/^https?:\/\//,"")}`)}
+                <span style={{flex:1,minWidth:0}}><Url>{base}/a2a/{a.name}</Url></span>
                 <RemoveBtn label={a.name} onClick={()=>up({agents:st.agents.filter(x=>x!==a)})}/></SgwRow>))}
               {addForm("agent")}
             </SgwCard>
@@ -32043,15 +32041,15 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
             <SgwCard title="Summary">
               <DbtProps rows={[["Connection",`${st.name} · ${st.env} · ${st.region}`],["Replicas",st.replicas.map(r=>r.id).join(", ")],
                 ["Base URL",<Url>{base}</Url>],["Agent identity",st.idp.required?`${st.idp.issuer} · aud ${st.idp.audience}`:"Not required"],
-                ["Destinations",`${st.models.length} LLM models · ${st.servers.length} MCP servers · ${st.agents.length} A2A agents`],
+                ["Destinations",`${st.models.length} LLM model${st.models.length===1?"":"s"} · ${st.servers.length} MCP server${st.servers.length===1?"":"s"} · ${st.agents.length} A2A agent${st.agents.length===1?"":"s"}`],
                 ["Controls",[st.controls.admission&&"EDG approval",st.controls.quarantine&&"Tool quarantine",st.controls.promptGuard&&"Prompt guard",st.controls.rateLimit&&`${st.controls.rateLimit}/min`,st.controls.failMode==="closed"?"Fail closed":"Fail open"].filter(Boolean).join(" · ")]]}/>
             </SgwCard>
             <SgwCard title="Endpoints">
-              {eps.map((e,i)=>(<SgwRow key={e.id} last={i===eps.length-1}><SgwKindPill k={e.kind}/><span style={{...akgMono,width:220}}>{e.kind==="llm"?e.target:e.id}</span><Url>{base}{e.path}</Url></SgwRow>))}
+              {eps.map((e,i)=>(<SgwRow key={e.id} last={i===eps.length-1}><SgwKindPill k={e.kind}/><span style={{...akgMono,width:220}}>{e.kind==="llm"?e.target:e.id.replace(/^(mcp|a2a)-/,"")}</span><Url>{base}{e.path}</Url></SgwRow>))}
             </SgwCard>
             <SgwCard title="Test request">
               <SgwGrid cols={3}>
-                <SLField label="Endpoint"><SLSelect value={test.ep||eps[0]?.id||""} onChange={e=>setTest(t=>({...t,ep:e.target.value,out:null}))} options={eps.map(e=>({v:e.id,l:`${SGW_KIND[e.kind].l} · ${e.kind==="llm"?e.target:e.id}`}))}/></SLField>
+                <SLField label="Endpoint"><SLSelect value={test.ep||eps[0]?.id||""} onChange={e=>setTest(t=>({...t,ep:e.target.value,out:null}))} options={eps.map(e=>({v:e.id,l:`${SGW_KIND[e.kind].l} · ${e.kind==="llm"?e.target:e.id.replace(/^(mcp|a2a)-/,"")}`}))}/></SLField>
                 <SLField label="Workload token"><SLSelect value={test.principal} onChange={e=>setTest(t=>({...t,principal:e.target.value,out:null}))}
                   options={[...new Set(Object.values(AGENT_DEPLOYMENTS).flat().map(d=>d.principal).filter(p=>p&&p!=="—")),"svc-etl-scripts"].map(p=>({v:p,l:p})).concat([{v:"__invalid",l:"Expired token"}])}/></SLField>
                 <div style={{display:"flex",alignItems:"flex-end",paddingBottom:14}}><Btn onClick={runTest}>Send</Btn></div>
