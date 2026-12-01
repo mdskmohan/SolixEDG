@@ -1964,6 +1964,93 @@ const AGENT_UNATTRIBUTED = [
 ];
 const agentDeployments = n => AGENT_DEPLOYMENTS[n] || [];
 
+// ── Which token claim names the agent. "subject": the agent's own identity is the token
+// subject. "client": the agent acts for signed-in users, so the subject is the user and
+// the client ID (azp / client_id) names the agent.
+const AGENT_MATCH = {subject:{l:"Subject (sub)"}, client:{l:"Client ID (azp)"}};
+["Sales Insights Agent","Support Triage Agent"].forEach(a=>agentDeployments(a).forEach(d=>{ d.match = "client"; }));
+Object.values(AGENT_DEPLOYMENTS).flat().forEach(d=>{ if(!d.match) d.match = "subject"; });
+
+// ── Where each agent's registration came from, with the source system's own IDs.
+const AGENT_REGISTRATION = {
+  "Sales Insights Agent": {source:"Snowflake Cortex Agents", extId:"COMMERCE.AGENTS.SALES_INSIGHTS", deps:{"sales-insights-prod":"SALES_INSIGHTS@PROD","sales-insights-dev":"SALES_INSIGHTS@DEV"}, registered:"2026-08-04", modified:"2026-11-28"},
+  "HR Helpdesk Agent":    {source:"Microsoft Copilot Studio", extId:"cr4f2_hrhelpdesk", deps:{"hr-helpdesk-prod":"env-prod/cr4f2_hrhelpdesk"}, registered:"2026-09-22", modified:"2026-11-26"},
+  "Contract Review Agent":{source:"Amazon Bedrock Agents", extId:"AGT7XK2Q9M", deps:{"contract-review-prod":"AGT7XK2Q9M/alias/PROD"}, registered:"2026-10-01", modified:"2026-11-02"},
+  "Churn Model Assistant":{source:"Solix EAI", extId:"agt-0811", deps:{"churn-assist-prod":"dep-0811-prod"}, registered:"2026-07-15", modified:"2026-11-10"},
+  "Finance Close Agent":  {source:"Manual · EDG", extId:null, deps:{}, registered:"2026-10-28", modified:"2026-11-29"},
+  "Support Triage Agent": {source:"Microsoft Copilot Studio", extId:"cr4f2_supporttriage", deps:{"support-triage-prod":"env-prod/cr4f2_supporttriage"}, registered:"2026-11-20", modified:"2026-11-20"},
+  "Claims Review Agent":  {source:"Solix EAI", extId:"agt-0977", deps:{"claims-dev":"dep-0977-dev","claims-prod":"dep-0977-prod"}, registered:"2026-11-28", modified:"2026-11-29"},
+};
+
+// ── What the gateway can see for each kind of agent platform, and where its token comes from.
+const AGENT_PLATFORM_INFO = {
+  "Custom · LangGraph":           {token:"Kubernetes service account or cloud workload identity, exchanged for a token from your identity provider", llm:"seen",   mcp:"seen",    a2a:"seen", other:"—"},
+  "Microsoft Copilot Studio":     {token:"Microsoft Entra ID app registration or managed identity", llm:"inside", mcp:"seen",    a2a:"na",   other:"Copilot Studio registry"},
+  "Amazon Bedrock Agents":        {token:"IAM role federated to your identity provider",            llm:"inside", mcp:"partial", a2a:"na",   other:"Bedrock agent registry"},
+  "Snowflake Cortex Agents":      {token:"Snowflake service user or OAuth client",                  llm:"inside", mcp:"seen",    a2a:"na",   other:"Snowflake query history"},
+  "Databricks Mosaic AI":         {token:"Databricks service principal",                            llm:"inside", mcp:"partial", a2a:"na",   other:"Unity Catalog audit log"},
+  "Google Vertex AI Agent Builder":{token:"Google Cloud service account",                           llm:"inside", mcp:"seen",    a2a:"seen", other:"Vertex AI agent registry"},
+  "Salesforce Agentforce":        {token:"Salesforce connected app (OAuth client)",                 llm:"inside", mcp:"seen",    a2a:"na",   other:"Agentforce registry"},
+};
+const AGENT_VIS = {
+  seen:   {l:"Through the gateway",          c:"#16a34a"},
+  partial:{l:"Only when routed to the gateway",c:"#d97706"},
+  inside: {l:"Inside the platform · not seen", c:"#64748b"},
+  na:     {l:"Not used",                      c:"#94a3b8"},
+};
+const agentVisibility = platform => { const p = AGENT_PLATFORM_INFO[platform];
+  if(!p) return {l:"Unknown", c:"#94a3b8"};
+  return p.llm==="seen" ? {l:"Full", c:"#16a34a"} : (p.mcp==="seen"||p.mcp==="partial") ? {l:"Tools only", c:"#d97706"} : {l:"Registry only", c:"#64748b"}; };
+
+// ── A2A Agent Cards fetched from /.well-known/agent-card.json of approved destinations.
+const AGENT_CARDS = {
+  "Claims Review Agent": {url:"https://claims-review.corp.local:8443/.well-known/agent-card.json", version:"0.8.0", provider:"J&J Claims Engineering",
+    protocol:"A2A 0.3", auth:"OAuth 2.0 · bearer JWT", retrieved:"2026-12-01 09:40",
+    skills:[{name:"review_claim", desc:"Review a claim against policy terms"},{name:"flag_missing_documents", desc:"List the documents a claim is missing"},
+            {name:"summarise_history", desc:"Summarise a member's claim history"}]},
+};
+const SGW_A2A_CARD = {"claims-review":"Claims Review Agent"};
+const sgwCardFor = name => AGENT_CARDS[SGW_A2A_CARD[name]] || {version:"1.0.0", skills:[{name:"default", desc:"Declared default skill"}], protocol:"A2A 0.3"};
+
+// ── Glossary terms on agents.
+const AGENT_TERMS = {"Sales Insights Agent":["Gross Merchandise Value","Conversion Rate"], "Finance Close Agent":["Gross Margin","EBITDA"],
+  "Churn Model Assistant":["Churn Rate","Customer Lifetime Value"]};
+
+// ── MCP tools/list: declared input schema per tool, as the server lists it.
+const MCP_TOOL_SCHEMA = {
+  "snowflake.run_sql":             {in:[["statement","string",true],["warehouse","string",false]], out:["rows","row_count"]},
+  "snowflake.query_semantic_view": {in:[["question","string",true],["view","string",true]], out:["answer","sql","rows"]},
+  "oracle_hr.get_employee":        {in:[["employee_id","string",false],["email","string",false]], out:["employee_id","name","title","department","manager_id"]},
+  "oracle_hr.list_org_chart":      {in:[["employee_id","string",true],["depth","integer",false]], out:["employee_id","name","title","manager_id","home_address"], added:["home_address"]},
+  "ecs.search_contracts":          {in:[["query","string",true],["top_k","integer",false]], out:["document","passage","score"]},
+  "databricks.get_features":       {in:[["customer_id","string",true]], out:["churn_score","ltv","features"]},
+};
+const MCP_LISTED = {at:"2026-12-01 09:42", protocol:"MCP 2025-06-18"};
+
+// ── Identity provider: every workload identity, the denominator for inventory coverage.
+const IDP_WORKLOADS = [
+  ["wl-sales-prod","Sales Insights (prod)","2026-08-01","maya.chen"],["wl-sales-dev","Sales Insights (dev)","2026-10-10","maya.chen"],
+  ["svc-hr-helpdesk","HR Helpdesk","2026-09-20","james.oh"],["svc-fin-close","Finance Close","2026-10-25","sarah.kim"],["svc-fin-close-stg","Finance Close (staging)","2026-10-18","sarah.kim"],
+  ["wl-support-prod","Support Triage","2026-11-19","alex.wu"],["wl-claims-dev","Claims Review (dev)","2026-11-27","sarah.kim"],["wl-claims-prod","Claims Review (prod)","2026-11-28","sarah.kim"],
+  ["wl-claims-uat","Claims Review (UAT)","2026-11-29","sarah.kim"],["svc-shared-analytics","Shared analytics","2026-06-02","dev.patel"],["wl-inv-fcst","Inventory forecasting","2026-11-24","priya.nair"],
+  ["wl-hr-sandbox","HR sandbox","2026-11-09","james.oh"],["svc-etl-scripts","ETL scripts","2025-12-14","dev.patel"],["svc-batch-runner","Batch runner","2026-03-03","dev.patel"],
+  ["app-it-servicedesk","IT Service Desk (Copilot Studio)","2026-11-30","james.oh"],
+].map(([principal, app, created, owner])=>({principal, app, created, owner, idp:"Microsoft Entra ID"}));
+
+// ── Where the inventory comes from.
+const AGENT_SOURCES = [
+  {name:"Solix AI Gateway",         kind:"Gateway traffic",      status:"Connected", last:"Live",             found:"Verified calls, candidates, unattributed"},
+  {name:"agentgateway-prod",        kind:"OpenTelemetry traces", status:"Connected", last:"2026-11-23 06:00", found:"Contract Review, Churn Model"},
+  {name:"Solix EAI",                kind:"Agent registry",       status:"Connected", last:"2026-12-01 06:00", found:"2 agents"},
+  {name:"Microsoft Copilot Studio", kind:"Agent registry",       status:"Connected", last:"2026-12-01 05:00", found:"3 agents · 1 not in EDG"},
+  {name:"Microsoft Entra ID",       kind:"Identity provider",    status:"Connected", last:"2026-12-01 05:30", found:`${IDP_WORKLOADS.length} workload identities`},
+  {name:"Amazon Bedrock Agents",    kind:"Agent registry",       status:"Not connected"},
+  {name:"Salesforce Agentforce",    kind:"Agent registry",       status:"Not connected"},
+];
+AGENT_CANDIDATES_SEED.forEach(c=>{ c.source = c.source || "Gateway"; });
+AGENT_CANDIDATES_SEED.push({id:"cand-05", declared:"IT Service Desk Agent", principal:"app-it-servicedesk", env:"Production", gateway:"—", first:"2026-11-30 05:00", last:"Not seen at the gateway", calls:0,
+  reason:"In the Copilot Studio registry · not registered in EDG", proposed:null, status:"new", source:"Copilot Studio"});
+
 // ── Native gateway: runtime rules, decisions, quarantine ──
 // A runtime rule either comes from a policy in the Policies section (so one policy
 // governs the data and the agents that use it) or is a gateway setting.
@@ -31055,6 +31142,7 @@ const AiOverview = ({asset,data,setData,onToast,onNav})=>{
             <AiStat l="Configured, never called" v={m.uses.filter(u=>u.configured&&!u.observed).length}/>
           </div>
         </div></Card2>
+        <AgentDeclaredCards asset={asset} onToast={onToast}/>
       </div>
     );
   }
@@ -31075,6 +31163,7 @@ const AiOverview = ({asset,data,setData,onToast,onNav})=>{
           <DbtProps rows={[["MCP server",m.server],["Gateway",srv.gateway||"—"],["Kind",m.kind],["Scope",m.scope],["Status",q?"Quarantined":"Active"],["Agents calling",aiAgentsOfTool(asset.name).length],
             ["Assets touched",rows.length],["Calls · 7 days",aiCalls(rows.reduce((s,r)=>s+(r.observed?r.observed.calls:0),0))]]}/>
         </div></Card2>
+        <McpToolDeclared name={asset.name}/>
       </div>
     );
   }
@@ -31086,7 +31175,8 @@ const AiOverview = ({asset,data,setData,onToast,onNav})=>{
         <Card2><div style={{padding:"14px 16px"}}>
           <SH title="MCP server"/>
           <DbtProps rows={[["Gateway",m.gateway],["Transport",m.transport],["Endpoint",m.endpoint],["Authentication",m.auth],
-            ["Connection",m.conn],["Tools",m.tools.length],["Quarantined tools",m.tools.filter(x=>gw.quarantined[x]).length]]}/>
+            ["Connection",m.conn],["Tools",m.tools.length],["Quarantined tools",m.tools.filter(x=>gw.quarantined[x]).length],
+            ["Tools discovered",`tools/list · ${MCP_LISTED.protocol} · listed ${MCP_LISTED.at}`]]}/>
         </div></Card2>
       </div>
     );
@@ -31239,18 +31329,126 @@ const AgentBindingPill = ({b})=>{ const m = AGENT_BINDING[b]||AGENT_BINDING.pend
 const AiDeploymentsPanel = ({asset})=>{
   const rows = agentDeployments(asset.name);
   return (
-    <AiTable cols={["Deployment","Environment","Region","Version","Workload identity","Binding","Bound since","Last observed"]} empty={rows.length?null:"No deployments registered"}>
+    <AiTable cols={["Deployment","Environment","Region","Version","Workload identity","Identified by","Binding","Bound since","Last observed"]} empty={rows.length?null:"No deployments registered"}>
       {rows.map(d=>(
         <tr key={d.id} style={aiTr}>
           <td style={akgTd}><span style={akgMono}>{d.id}</span>{d.note&&<div style={{fontSize:11,color:T.textMuted,marginTop:2}}>{d.note}</div>}</td>
           <td style={akgTd}>{d.env}</td><td style={akgTd}>{d.region}</td><td style={akgTd}>{d.version}</td>
           <td style={akgTd}><span style={akgMono}>{d.principal}</span></td>
+          <td style={akgTd}>{d.binding==="external"?"—":AGENT_MATCH[d.match||"subject"].l}{d.match==="client"&&<div style={{fontSize:11,color:T.textMuted,marginTop:2}}>Acts for signed-in users</div>}</td>
           <td style={akgTd}><AgentBindingPill b={d.binding}/>{d.ref!=="—"&&<div style={{fontSize:11,color:T.textMuted,marginTop:2}}>{d.ref}</div>}</td>
           <td style={akgTd}>{d.since}</td>
           <td style={akgTd}>{d.last||<span style={{color:T.textMuted}}>No gateway activity observed</span>}</td>
         </tr>))}
     </AiTable>
   );
+};
+
+
+// ── Agent profile: registration, gateway visibility and Agent Card. Glossary terms use the
+// standard Glossary Term(s) field every asset has (seeded from AGENT_TERMS).
+const AgentVisPill = ({v})=>{ const m = AGENT_VIS[v]||AGENT_VIS.na;
+  return <span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:12,color:m.c,fontWeight:600}}><span style={{width:7,height:7,borderRadius:"50%",background:m.c}}/>{m.l}</span>; };
+const AgentDeclaredCards = ({asset, onToast})=>{
+  useAgentsVer();
+  const m = AGENT_META[asset.name]||{};
+  const reg = AGENT_REGISTRATION[asset.name];
+  const p = AGENT_PLATFORM_INFO[m.platform];
+  const card = AGENT_CARDS[asset.name];
+  const deps = agentDeployments(asset.name);
+  return (<>
+    <Card2><div style={{padding:"14px 16px"}}>
+      <SH title="Registration"/>
+      <DbtProps rows={reg ? [["Source",reg.source],["External agent ID",reg.extId?<span style={akgMono}>{reg.extId}</span>:"—"],
+        ["External deployment IDs",Object.keys(reg.deps||{}).length?Object.entries(reg.deps).map(([k,v])=><div key={k} style={akgMono}>{k} → {v}</div>):"—"],
+        ["Registered",reg.registered],["Source last modified",reg.modified]] : [["Source","Manual · EDG"],["External agent ID","—"]]}/>
+    </div></Card2>
+    <Card2><div style={{padding:"14px 16px"}}>
+      <SH title="Gateway visibility" sub={m.platform}/>
+      {p ? <DbtProps rows={[["LLM calls",<AgentVisPill v={p.llm}/>],["MCP tool calls",<AgentVisPill v={p.mcp}/>],["A2A calls",<AgentVisPill v={p.a2a}/>],
+        ["Other evidence",p.other],["Workload token from",p.token],
+        ["Agent identified by",[...new Set(deps.map(d=>AGENT_MATCH[d.match||"subject"].l))].join(", ")||"—"]]}/>
+        : <div style={{fontSize:12.5,color:T.textMuted}}>Unknown platform</div>}
+    </div></Card2>
+    {card&&<Card2><div style={{padding:"14px 16px"}}>
+      <SH title="Agent Card" sub={`Retrieved ${card.retrieved}`}/>
+      <DbtProps rows={[["Card",<span style={akgMono}>{card.url}</span>],["Version",card.version],["Provider",card.provider],["Protocol",card.protocol],["Authentication",card.auth],
+        ["Skills",card.skills.map(s=><div key={s.name}><span style={akgMono}>{s.name}</span> <span style={{color:T.textMuted}}>· {s.desc}</span></div>)]]}/>
+    </div></Card2>}
+  </>);
+};
+
+// ── MCP tool profile: what the server declared in tools/list.
+const McpToolDeclared = ({name})=>{
+  const sc = MCP_TOOL_SCHEMA[name]; if(!sc) return null;
+  return (<Card2><div style={{padding:"14px 16px"}}>
+    <SH title="Declared by the server" sub={`tools/list · ${MCP_LISTED.protocol} · listed ${MCP_LISTED.at}`}/>
+    <AiTable cols={["Input","Type","Required"]}>
+      {sc.in.map(([n,t,r])=><tr key={n} style={aiTr}><td style={akgTd}><span style={akgMono}>{n}</span></td><td style={akgTd}>{t}</td><td style={akgTd}>{r?"Yes":"No"}</td></tr>)}
+    </AiTable>
+    <div style={{marginTop:10,fontSize:12,color:T.textSub}}>Output fields · {sc.out.map(o=><span key={o} style={{...akgMono,marginRight:8,color:(sc.added||[]).includes(o)?T.rose:T.textSub}}>{(sc.added||[]).includes(o)?"+ ":""}{o}</span>)}</div>
+    {(sc.added||[]).length>0&&<div style={{fontSize:11.5,color:T.rose,marginTop:6}}>Schema changed since the tool was approved · new output field {sc.added.join(", ")}</div>}
+  </div></Card2>);
+};
+
+// ── Coverage: how complete the inventory is, and what the gateway can and cannot see.
+const AgentsCoverage = ({onToast, onRegister})=>{
+  useAgentsVer(); const nav = useNav();
+  const agents = ASSETS.filter(a=>a.type==="AI Agent");
+  const deps = agents.flatMap(a=>agentDeployments(a.name).map(d=>({...d, agent:a.name}))).filter(d=>d.binding!=="revoked");
+  const observed = deps.filter(d=>d.last);
+  const bound = new Set(Object.values(AGENT_DEPLOYMENTS).flat().filter(d=>d.binding==="verified"||d.binding==="pending").map(d=>d.principal));
+  const unbound = IDP_WORKLOADS.filter(w=>!bound.has(w.principal));
+  const pct = (a,b) => b ? Math.round(a/b*100) : 0;
+  const cand = p => AGENT_CANDIDATES_SEED.find(c=>c.principal===p);
+  const unattr = p => AGENT_UNATTRIBUTED.filter(u=>u.principal===p).reduce((s,u)=>s+u.calls,0);
+  const regOnly = AGENT_CANDIDATES_SEED.filter(c=>c.source!=="Gateway"&&(c.status==="new"||c.status==="conflict"));
+  const platforms = [...new Set([...Object.keys(AGENT_PLATFORM_INFO)])];
+  return (<div style={{display:"flex",flexDirection:"column",gap:16}}>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:12}}>
+      <Metric label="Deployments observed · 7 days" value={`${pct(observed.length,deps.length)}%`} sub={`${observed.length} of ${deps.length} registered deployments`}/>
+      <Metric label="Workload identities with an agent" value={`${pct(IDP_WORKLOADS.length-unbound.length,IDP_WORKLOADS.length)}%`} sub={`${IDP_WORKLOADS.length-unbound.length} of ${IDP_WORKLOADS.length} in Microsoft Entra ID`}/>
+      <Metric label="In registries, not in EDG" value={String(regOnly.length)} sub="Review in Discovery" color={regOnly.length?T.amber:null}/>
+      <Metric label="Unattributed calls · 7 days" value={AGENT_UNATTRIBUTED.reduce((s,u)=>s+u.calls,0).toLocaleString()} sub="Never counted as agents"/>
+    </div>
+    <SH title="Inventory sources"/>
+    <AiTable cols={["Source","Provides","Status","Last sync","Found",""]}>
+      {AGENT_SOURCES.map(s=>(
+        <tr key={s.name} style={aiTr}>
+          <td style={{...akgTd,color:T.text,fontWeight:600}}>{s.name}</td><td style={akgTd}>{s.kind}</td>
+          <td style={akgTd}><span style={{color:s.status==="Connected"?T.green:T.textMuted,fontWeight:600}}>{s.status}</span></td>
+          <td style={akgTd}>{s.last||"—"}</td><td style={akgTd}>{s.found||"—"}</td>
+          <td style={{...akgTd,textAlign:"right"}}>{s.status!=="Connected"&&<Btn small onClick={()=>nav&&nav("settings",{section:"connections"})}>Connect</Btn>}</td>
+        </tr>))}
+    </AiTable>
+    <SH title="Workload identities without an agent" sub="From Microsoft Entra ID · the inventory denominator"/>
+    <AiTable cols={["Workload identity","Application","Created","Owner","Seen at the gateway",""]} empty={unbound.length?null:"Every workload identity is bound to an agent"}>
+      {unbound.map(w=>{ const c = cand(w.principal), u = unattr(w.principal); return (
+        <tr key={w.principal} style={aiTr}>
+          <td style={akgTd}><span style={akgMono}>{w.principal}</span></td><td style={akgTd}>{w.app}</td><td style={akgTd}>{w.created}</td><td style={akgTd}>{w.owner}</td>
+          <td style={akgTd}>{c ? `Candidate · ${c.declared}${c.calls?` · ${c.calls.toLocaleString()} calls`:""}` : u ? `Unattributed · ${u.toLocaleString()} calls` : "No"}</td>
+          <td style={{...akgTd,textAlign:"right"}}><Btn small ghost onClick={onRegister}>Register agent</Btn></td>
+        </tr>); })}
+    </AiTable>
+    <SH title="Deployments" sub="Observed = at least one verified call in the last 7 days"/>
+    <AiTable cols={["Deployment","Agent","Environment","Binding","Observed"]}>
+      {deps.map(d=>(
+        <tr key={d.agent+d.id} style={aiTr}>
+          <td style={akgTd}><span style={akgMono}>{d.id}</span></td><td style={akgTd}>{d.agent}</td><td style={akgTd}>{d.env}</td>
+          <td style={akgTd}><AgentBindingPill b={d.binding}/></td>
+          <td style={akgTd}>{d.last ? <span style={{color:T.green,fontWeight:600}}>Yes · {d.last}</span> : <span style={{color:T.textMuted}}>No gateway activity observed</span>}</td>
+        </tr>))}
+    </AiTable>
+    <SH title="What the gateway sees by platform"/>
+    <AiTable cols={["Platform","Agents","LLM calls","MCP tool calls","A2A","Other evidence","Workload token from"]}>
+      {platforms.map(pl=>{ const p = AGENT_PLATFORM_INFO[pl]; const n = agents.filter(a=>(AGENT_META[a.name]||{}).platform===pl).length; return (
+        <tr key={pl} style={aiTr}>
+          <td style={{...akgTd,color:T.text,fontWeight:600}}>{pl}</td><td style={akgTd}>{n||"—"}</td>
+          <td style={akgTd}><AgentVisPill v={p.llm}/></td><td style={akgTd}><AgentVisPill v={p.mcp}/></td><td style={akgTd}><AgentVisPill v={p.a2a}/></td>
+          <td style={akgTd}>{p.other}</td><td style={{...akgTd,maxWidth:260}}>{p.token}</td>
+        </tr>); })}
+    </AiTable>
+  </div>);
 };
 
 // ── Agents section ──
@@ -31317,6 +31515,7 @@ const AgentsView = ({onAsset, onToast})=>{
         <Tabs2 active={tab} onChange={setTab} tabs={[
           {key:"agents",label:`Agents (${agents.length})`},
           {key:"discovery",label:`Discovery (${openCands.length})`},
+          {key:"coverage",label:"Coverage"},
           {key:"servers",label:`MCP Servers (${servers.length})`},
           {key:"tools",label:`MCP Tools (${tools.length})`},
           {key:"gateways",label:`Gateways (${gateways.length})`},
@@ -31340,7 +31539,8 @@ const AgentsView = ({onAsset, onToast})=>{
                     <div style={{fontSize:11,color:T.textMuted,maxWidth:300,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{a.description}</div></div></div></td>
                 <td style={akgTd}>{(a.owners||[]).length?a.owners.join(", "):<span style={{color:T.amber,fontWeight:600}}>Unowned</span>}</td>
                 <td style={akgTd}>{a.domain}</td>
-                <td style={akgTd}>{m.platform}<div style={{fontSize:11,color:T.textMuted}}>{m.model}</div></td>
+                <td style={akgTd}>{m.platform}<div style={{fontSize:11,color:T.textMuted}}>{m.model}</div>
+                  <div style={{fontSize:11,marginTop:2,color:agentVisibility(m.platform).c,fontWeight:600}}>Visibility · {agentVisibility(m.platform).l}</div></td>
                 <td style={akgTd}><AgentStatusPill s={a.cert}/>{adm&&!adm.ok&&<div style={{fontSize:11,color:T.rose,marginTop:3}}>Blocked at gateway</div>}</td>
                 <td style={akgTd}>{ds.length?ds.map(d=>d.env).join(", "):"—"}</td>
                 <td style={akgTd}><span style={{display:"inline-flex",gap:6,alignItems:"center"}}><span style={akgMono}>{m.gateway}</span>{aiIsNative(m.gateway)&&<AiNativePill/>}</span></td>
@@ -31350,12 +31550,14 @@ const AgentsView = ({onAsset, onToast})=>{
           </AiTable>
         </div>}
 
+        {tab==="coverage"&&<AgentsCoverage onToast={onToast} onRegister={()=>setRegOpen(true)}/>}
         {tab==="discovery"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
-          <SH title="Candidates" sub="Authenticated workloads with no binding that declare an agent identity"/>
-          <AiTable cols={["Declared identity","Workload identity","Environment","Gateway","First · last seen","Calls","Reason","Status",""]} empty={cands.length?null:"No candidates"}>
+          <SH title="Candidates" sub="Workloads that declare an agent identity, and agents found in registries, that are not registered in EDG"/>
+          <AiTable cols={["Declared identity","Source","Workload identity","Environment","Gateway","First · last seen","Calls","Reason","Status",""]} empty={cands.length?null:"No candidates"}>
             {cands.map(c=>{ const st = CAND_STATUS[c.status]; const open = c.status==="new"||c.status==="conflict"; const pick = linkSel[c.id] ?? c.proposed ?? ""; return (
               <tr key={c.id} style={aiTr}>
                 <td style={akgTd}><span style={akgMono}>{c.declared}</span></td>
+                <td style={akgTd}>{c.source||"Gateway"}</td>
                 <td style={akgTd}><span style={akgMono}>{c.principal}</span></td>
                 <td style={akgTd}>{c.env}</td>
                 <td style={akgTd}><span style={akgMono}>{c.gateway}</span></td>
@@ -31766,9 +31968,9 @@ const SGW_OPS = {llm:["chat.completions","messages"], mcp:["initialize","tools/l
 // ── Traffic tab: what each exchange is (from the endpoint that answered it) and who sent it
 // (from the verified workload identity), kept apart.
 const SGW_TRAFFIC_SEED = [
-  {at:"09:42:10", route:"llm/gpt-4o",         kind:"llm", op:"chat.completions", caller:{res:"verified", agent:"Sales Insights Agent", deployment:"sales-insights-prod", ref:"bind-07-v2"}, target:"gpt-4o → gpt-4o-2024-11-20", outcome:"success", status:200, ms:1840, tokens:{in:1204,out:312}},
-  {at:"09:42:08", route:"mcp-snowflake",      kind:"mcp", op:"tools/list",       caller:{res:"verified", agent:"Sales Insights Agent", deployment:"sales-insights-prod", ref:"bind-07-v2"}, target:"snowflake · 2 tools listed", outcome:"success", status:200, ms:41, tokens:null, note:"Listing · 0 tool calls"},
-  {at:"09:42:09", route:"mcp-snowflake",      kind:"mcp", op:"tools/call · run_sql", caller:{res:"verified", agent:"Sales Insights Agent", deployment:"sales-insights-prod", ref:"bind-07-v2"}, target:"snowflake", outcome:"success", status:200, ms:84, tokens:null},
+  {at:"09:42:10", route:"llm/gpt-4o",         kind:"llm", op:"chat.completions", caller:{res:"verified", agent:"Sales Insights Agent", deployment:"sales-insights-prod", ref:"bind-07-v2", user:"lena.ortiz"}, target:"gpt-4o → gpt-4o-2024-11-20", outcome:"success", status:200, ms:1840, tokens:{in:1204,out:312}},
+  {at:"09:42:08", route:"mcp-snowflake",      kind:"mcp", op:"tools/list",       caller:{res:"verified", agent:"Sales Insights Agent", deployment:"sales-insights-prod", ref:"bind-07-v2", user:"lena.ortiz"}, target:"snowflake · 2 tools listed", outcome:"success", status:200, ms:41, tokens:null, note:"Listing · 0 tool calls"},
+  {at:"09:42:09", route:"mcp-snowflake",      kind:"mcp", op:"tools/call · run_sql", caller:{res:"verified", agent:"Sales Insights Agent", deployment:"sales-insights-prod", ref:"bind-07-v2", user:"lena.ortiz"}, target:"snowflake", outcome:"success", status:200, ms:84, tokens:null},
   {at:"09:40:51", route:"mcp-oracle-hr",      kind:"mcp", op:"tools/call · list_org_chart", caller:{res:"verified", agent:"HR Helpdesk Agent", deployment:"hr-helpdesk-prod", ref:"bind-11-v1"}, target:"oracle-hr", outcome:"protocol_error", status:200, ms:62, tokens:null, note:"isError=true"},
   {at:"09:39:30", route:"llm/claude-sonnet-5-5", kind:"llm", op:"messages",       caller:{res:"verified", agent:"Finance Close Agent", deployment:"fin-close-prod", ref:"bind-15-v2"}, target:"claude-sonnet-5-5", outcome:"canceled", status:200, ms:4210, tokens:null, note:"Client canceled before final chunk"},
   {at:"09:38:40", route:"llm/anthropic.claude-sonnet-5-5", kind:"llm", op:"chat.completions", caller:{res:"verified", agent:"Finance Close Agent", deployment:"fin-close-prod", ref:"bind-15-v2"}, target:"anthropic.claude-sonnet-5-5", outcome:"success", status:200, ms:1320, tokens:{in:880,out:140}},
@@ -31832,7 +32034,7 @@ const SgwTrafficPanel = ({onAsset})=>{
             <td style={akgTd}><span style={akgMono}>{e.op}</span>{e.note&&<div style={{fontSize:11,color:T.textMuted}}>{e.note}</div>}</td>
             <td style={akgTd}><SgwCallerPill res={e.caller.res}/>
               <div style={{fontSize:11.5,marginTop:3}}>{e.caller.res==="verified"
-                ? <><AiLink name={e.caller.agent} ai onAsset={onAsset}/><div style={{fontSize:11,color:T.textMuted}}>{e.caller.deployment} · {e.caller.ref}</div></>
+                ? <><AiLink name={e.caller.agent} ai onAsset={onAsset}/><div style={{fontSize:11,color:T.textMuted}}>{e.caller.deployment} · {e.caller.ref}{e.caller.user?` · for ${e.caller.user}`:""}</div></>
                 : <span style={{color:T.textMuted}}>{e.caller.principal||""}{e.caller.why?`${e.caller.principal?" · ":""}${e.caller.why}`:""}</span>}</div></td>
             <td style={akgTd}>{e.kind==="a2a"&&e.target!=="Not contacted" ? <AiLink name={e.target} ai onAsset={onAsset}/> : e.target}</td>
             <td style={akgTd}><span style={{color:o.c,fontWeight:600}}>{o.l}</span><div style={{fontSize:11,color:T.textMuted}}>HTTP {e.status}</div></td>
@@ -32130,7 +32332,7 @@ const SgwDestinationsStep = ({st, set, checks, checking, onCheck, from, parked})
         <span style={{flex:1,minWidth:0}}><SgwUrl>{m.apiKey?sgwSecretRef(st,m.apiKey):`Cloud identity · ${m.region}`}</SgwUrl></span>
         {result(`llm/${m.name}`)}
         <SgwIconBtn icon={Ic.trash(13)} title={`Remove ${m.name}`} onClick={()=>del("models",m)}/></SgwRow>))}
-      {st.models.length>0&&<div style={{fontSize:11.5,color:T.textMuted,marginTop:8}}>Agents call <SgwUrl>{base}/v1</SgwUrl> and name the model in the request</div>}
+      {st.models.length>0&&<div style={{fontSize:11.5,color:T.textMuted,marginTop:8,lineHeight:1.7}}>Agents name the model in the request · OpenAI format <SgwUrl>{base}/v1/chat/completions</SgwUrl> · Anthropic format <SgwUrl>{base}/v1/messages</SgwUrl></div>}
       {addForm("model")}
     </SgwCard>
     <SgwCard title={`MCP servers · ${st.servers.length}`} action={<Btn small ghost icon={Ic.plus(11)} onClick={()=>openAdd("server")}>Add server</Btn>}>
@@ -32145,7 +32347,7 @@ const SgwDestinationsStep = ({st, set, checks, checking, onCheck, from, parked})
     <SgwCard title={`Agents (A2A) · ${st.agents.length}`} action={<Btn small ghost icon={Ic.plus(11)} onClick={()=>openAdd("agent")}>Add agent</Btn>}>
       {st.agents.length===0&&adding!=="agent"&&<div style={{fontSize:12.5,color:T.textMuted}}>No agents</div>}
       {st.agents.map((a,i)=>(<SgwRow key={a.name} last={i===st.agents.length-1}>
-        <SgwKindPill k="a2a"/>{nameCol(a.name, `→ ${a.url.replace(/^https?:\/\//,"")}`, sgwIsInternal(a.url))}
+        <SgwKindPill k="a2a"/>{nameCol(a.name, `→ ${a.url.replace(/^https?:\/\//,"")}${checks&&checks[`a2a/${a.name}`]&&checks[`a2a/${a.name}`].reach?` · Agent Card v${sgwCardFor(a.name).version} · ${sgwCardFor(a.name).skills.length} skill${sgwCardFor(a.name).skills.length===1?"":"s"}`:""}`, sgwIsInternal(a.url))}
         <span style={{flex:1,minWidth:0}}><SgwUrl>{base}/a2a/{a.name}</SgwUrl></span>
         {result(`a2a/${a.name}`)}
         <SgwIconBtn icon={Ic.trash(13)} title={`Remove ${a.name}`} onClick={()=>del("agents",a)}/></SgwRow>))}
@@ -32190,7 +32392,8 @@ const sgwControlsOk = st => ["offlineHours","bufferHours"].every(k=>sgwNum(st.co
 // ── Endpoints list and a test request sent from a replica.
 const SgwEndpointList = ({st})=>{ const eps = sgwEndpoints(sgwFromSetup(st)); const base = sgwBase(st);
   return eps.map((e,i)=>(<SgwRow key={e.id} last={i===eps.length-1}><SgwKindPill k={e.kind}/>
-    <span style={{...akgMono,width:220,flexShrink:0}}>{e.kind==="llm"?e.target:e.id.replace(/^(mcp|a2a)-/,"")}</span><SgwUrl>{base}{e.path}</SgwUrl></SgwRow>)); };
+    <span style={{...akgMono,width:220,flexShrink:0}}>{e.kind==="llm"?e.target:e.id.replace(/^(mcp|a2a)-/,"")}</span>
+    <SgwUrl>{e.kind==="llm"?`${base}/v1/chat/completions · /v1/messages`:`${base}${e.path}`}</SgwUrl></SgwRow>)); };
 const SgwTestCard = ({st, from})=>{
   const eps = sgwEndpoints(sgwFromSetup(st));
   const [ep, setEp] = useState(""); const [p, setP] = useState("wl-claims-dev"); const [out, setOut] = useState(null);
@@ -32506,7 +32709,7 @@ const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
   const [done, setDone] = useState(null);
   const [test, setTest] = useState(null);
   const [d, setD] = useState({source:"manual", extId:"", name:"", description:"", platform:AGENT_PLATFORMS[0], model:"", purpose:"", personalData:false,
-    owner:"", steward:"", domain:"", depId:"", env:"Production", region:"us-east-1", version:"", issuer:SGW_IDP.issuer, audience:SGW_IDP.audience, subject:"", validTo:"2027-11-30"});
+    owner:"", steward:"", domain:"", depId:"", env:"Production", region:"us-east-1", version:"", issuer:SGW_IDP.issuer, audience:SGW_IDP.audience, subject:"", match:"subject", validTo:"2027-11-30"});
   const up = k => v => setD(x=>({...x,[k]:v}));
   const people = [...new Set(ASSETS.flatMap(a=>[...(a.owners||[]),...(a.stewards||[])]).filter(Boolean))].sort();
   const domains = [...new Set(ASSETS.map(a=>a.domain).filter(Boolean))].sort();
@@ -32523,7 +32726,8 @@ const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
     AGENT_META[name] = {platform:d.platform, model:d.model||"—", identity:`Service principal · ${d.subject.trim()}`, gateway:AI_NATIVE_GW, firstSeen:"—",
       lastActive:"No gateway activity observed", purpose:{text:d.purpose||"—", personalData:d.personalData}, tools:[], uses:[],
       registration:d.source==="eai"?{ns:"solix-eai", extId:d.extId}:{ns:"edg", extId:null}};
-    AGENT_DEPLOYMENTS[name] = [{id:d.depId.trim(), env:d.env, region:d.region, version:d.version||"—", principal:d.subject.trim(), binding:"pending", ref, since:"2026-11-30", last:null, issuer:d.issuer, audience:d.audience}];
+    AGENT_DEPLOYMENTS[name] = [{id:d.depId.trim(), env:d.env, region:d.region, version:d.version||"—", principal:d.subject.trim(), match:d.match, binding:"pending", ref, since:"2026-11-30", last:null, issuer:d.issuer, audience:d.audience}];
+    AGENT_REGISTRATION[name] = {source:d.source==="eai"?"Solix EAI":"Manual · EDG", extId:d.source==="eai"?d.extId:null, deps:d.source==="eai"?{[d.depId.trim()]:`dep-${(d.extId||"").replace("agt-","")}-${d.env.slice(0,4).toLowerCase()}`}:{}, registered:"2026-12-01", modified:"2026-12-01"};
     const a = {id, name, type:"AI Agent", cert:"Draft", quality:0, usage:"", updated:"Just now", tier:2, rows:"—", size:"—", tags:[], service:"solixgateway", connectionLabel:"Solix AI Gateway",
       domain:d.domain, owner:d.owner, owners:[d.owner], steward:d.steward||d.owner, stewards:[d.steward||d.owner], db:`${AI_NATIVE_GW} · ${d.platform}`, description:d.description};
     ASSETS.push(a); agentsBump(); setDone(a);
@@ -32545,7 +32749,7 @@ const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
         <Card2><div style={{padding:"12px 14px"}}>
           <SH title="Endpoints"/>
           <DbtProps rows={[
-            ...(cfg.llm.models.length?[["Model base URL", <span style={akgMono}>{`${sgwRefBase(cfg,cfg.llm.gateways[0])}/v1`}</span>]]:[]),
+            ...(cfg.llm.models.length?[["Model base URL", <span style={akgMono}>{`${sgwRefBase(cfg,cfg.llm.gateways[0])}/v1`}</span>],["LLM API formats","OpenAI Chat Completions · Anthropic Messages"]]:[]),
             ...(cfg.mcp.targets.length?[["MCP server URL", <span style={akgMono}>{`${sgwRefBase(cfg,cfg.mcp.gateways[0])}/mcp`}</span>]]:[]),
             ...cfg.routes.filter(r=>sgwKind(r)!=="http").map(r=>[`Route · ${r.name}`, <span style={akgMono}>{`${sgwRefBase(cfg,r.gateways[0])}${r.matches[0].path.value}`}</span>]),
             ["Authorization", <span style={akgMono}>Bearer &lt;JWT · iss {dep.issuer} · aud {dep.audience} · sub {dep.principal}&gt;</span>]]}/>
@@ -32594,16 +32798,19 @@ const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
         <SLField label="Issuer">{sgwIn(d.issuer, up("issuer"), "", true)}</SLField>
         <SgwGrid>
           <SLField label="Audience">{sgwIn(d.audience, up("audience"), "", true)}</SLField>
-          <SLField label="Subject">{sgwIn(d.subject, up("subject"), "wl-inv-match-prod", true)}</SLField>
+          <SLField label="Agent identified by"><SLSelect value={d.match} onChange={e=>up("match")(e.target.value)} options={[{v:"subject",l:"Subject (sub) · its own identity"},{v:"client",l:"Client ID (azp) · acts for signed-in users"}]}/></SLField>
+          <SLField label={d.match==="client"?"Client ID":"Subject"}>{sgwIn(d.subject, up("subject"), d.match==="client"?"app-inv-match":"wl-inv-match-prod", true)}</SLField>
           <SLField label="Valid until">{sgwIn(d.validTo, up("validTo"), "2027-11-30", true)}</SLField>
           <SLField label="Approval"><SLSelect value="steward" onChange={()=>{}} options={[{v:"steward",l:"Steward approves"}]}/></SLField>
         </SgwGrid>
+        <DbtProps rows={[["Workload token from",(AGENT_PLATFORM_INFO[d.platform]||{}).token||"Your identity provider"],
+          ["User on each call",d.match==="client"?"Read from the token subject and recorded separately":"None · the agent calls as itself"]]}/>
         {conflict&&<div style={{fontSize:11.5,color:T.rose}}>Conflict · {d.subject.trim()} is bound to {conflict.ag} in {conflict.env} ({conflict.ref})</div>}
       </>}
       {cur===4&&<>
         <DbtProps rows={[["Source",d.source==="eai"?`Solix EAI · ${d.extId}`:"Manual entry"],["Agent",d.name||"—"],["Owner",d.owner||"—"],["Domain",d.domain||"—"],
           ["Platform",`${d.platform}${d.model?` · ${d.model}`:""}`],["Deployment",`${d.depId||"—"} · ${d.env} · ${d.region}`],
-          ["Workload identity",`${d.subject||"—"} · aud ${d.audience}`],["Binding",`${ref} · pending approval`],["Status","Draft"]]}/>
+          ["Workload identity",`${d.subject||"—"} · aud ${d.audience}`],["Identified by",AGENT_MATCH[d.match].l],["Binding",`${ref} · pending approval`],["Status","Draft"]]}/>
         {err&&<div style={{fontSize:11.5,color:T.rose,marginTop:10}}>{err}</div>}
       </>}
     </SgwRailDrawer>
@@ -33070,7 +33277,7 @@ const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}
   const [showAllOwners,  setShowAllOwners]  = useState(false);
   const [showAllStewards,setShowAllStewards]= useState(false);
   const [showAllTags,    setShowAllTags]    = useState(false);
-  const [assetGlTerms,   setAssetGlTerms]  = useState([]);
+  const [assetGlTerms,   setAssetGlTerms]  = useState(()=>(typeof AGENT_TERMS!=="undefined"&&AGENT_TERMS[asset.name])||[]);
   const [assetGlOpen,    setAssetGlOpen]   = useState(false);
   const [assetGlSearch,  setAssetGlSearch] = useState("");
 
@@ -56551,6 +56758,30 @@ const CONNECTOR_SCOPE = {
     discovery:{"Agents":4,"MCP servers":2,"MCP tools":4,"Assets used":7,"Decisions (7 days)":10848},
     caps:{},
   },
+  copilotstudio:{
+    objectTypes:["Agents","Actions","Knowledge sources","Owners"],
+    note:"Reads every agent in the selected Power Platform environments: model, actions, connectors, knowledge sources and owner. Instructions and conversations are never read.",
+    dims:[], auth:"Validating the app registration", authName:"Client secret", transport:"api",
+    discover:"Reading agents from Copilot Studio", discovery:{"Agents":3,"Actions":11,"Knowledge sources":4,"Not in EDG":1}, caps:{},
+  },
+  bedrockagents:{
+    objectTypes:["Agents","Aliases","Action groups","Knowledge bases"],
+    note:"Lists agents, their aliases (deployments), action groups and knowledge bases in the selected regions. Prompts and sessions are never read.",
+    dims:[], auth:"Assuming the IAM role", authName:"IAM role", transport:"api",
+    discover:"Listing Bedrock agents", discovery:{"Agents":1,"Aliases":2,"Action groups":3}, caps:{},
+  },
+  agentforce:{
+    objectTypes:["Agents","Topics","Actions"],
+    note:"Reads Agentforce agents, their topics and actions, and who owns them. Conversations are never read.",
+    dims:[], auth:"Validating the connected app", authName:"Client secret", transport:"api",
+    discover:"Reading Agentforce agents", discovery:{"Agents":0,"Topics":0,"Actions":0}, caps:{},
+  },
+  entraworkload:{
+    objectTypes:["Service principals","Managed identities"],
+    note:"Lists every workload identity so EDG can measure how many have a registered agent. Users and passwords are never read.",
+    dims:[], auth:"Validating the app registration", authName:"Client secret", transport:"api",
+    discover:"Listing workload identities", discovery:{"Workload identities":15,"Bound to an agent":9,"Not bound":6}, caps:{},
+  },
   aigateway:{
     objectTypes:["Agents","MCP servers","MCP tools","Data usage"],
     note:"Agents, MCP servers and tools are read from the gateway's registry. Which tables and views each agent uses comes from the agent's own configuration and from the gateway's traces. Only metadata is kept \u2014 never prompts, answers or rows.",
@@ -56871,10 +57102,14 @@ const scopeFor = (v) => CONNECTOR_SCOPE[connIdFrom(v)] || DEFAULT_CONNECTOR_SCOP
 const ADD_SERVICE_CONNECTORS = {
   AI: {
     color:"#c026d3", icon:"bot",
-    desc:"AI gateways. EDG catalogs the agents, MCP servers and tools they route, and which tables and views the agents use. The Solix AI Gateway also enforces EDG policies on every call.",
+    desc:"AI gateways, agent registries and workload identities. EDG catalogs the agents, MCP servers and tools, which tables and views the agents use, and how complete the inventory is. The Solix AI Gateway also enforces EDG policies on every call.",
     connectors:[
       {id:"solixgateway", name:"Solix AI Gateway", logo:"\u26e9\ufe0f", color:"#ee2424", desc:"Native · routes agents' LLM, MCP and A2A traffic under EDG policies"},
       {id:"aigateway",  name:"AI Gateway",   logo:"\u26e9\ufe0f", color:"#334155", desc:"Third-party · agentgateway, Kong AI Gateway, Azure API Management, Databricks AI Gateway"},
+      {id:"copilotstudio", name:"Microsoft Copilot Studio", logo:"\u2726", color:"#0078d4", desc:"Agent registry · agents, models, actions and owners"},
+      {id:"bedrockagents", name:"Amazon Bedrock Agents",    logo:"\u2726", color:"#ff9900", desc:"Agent registry · agents, aliases, action groups and knowledge bases"},
+      {id:"agentforce",    name:"Salesforce Agentforce",    logo:"\u2726", color:"#00a1e0", desc:"Agent registry · agents, topics and actions"},
+      {id:"entraworkload", name:"Microsoft Entra ID · workload identities", logo:"\u2726", color:"#0078d4", desc:"Identity provider · every service principal and managed identity, for inventory coverage"},
     ],
   },
   Knowledge: {
@@ -56966,6 +57201,24 @@ const CONNECTOR_PREREQS = {
     "Each MCP server registered on the gateway, with the EDG connection it reads from.",
     "EDG keeps metadata only: agent, user, tool, asset and decision. Prompts, answers and rows are inspected in flight to mask and never stored.",
   ],
+  copilotstudio:[
+    "A Microsoft Entra ID app registration with read access to the Power Platform environments to scan.",
+    "Power Platform admin consent for the app, so it can list agents across environments.",
+    "EDG keeps metadata only: agent, model, actions, knowledge sources and owner.",
+  ],
+  bedrockagents:[
+    "An IAM role EDG can assume, with bedrock:ListAgents, GetAgent, ListAgentAliases and ListAgentActionGroups.",
+    "The regions where your agents run.",
+    "EDG keeps metadata only: agent, alias, action groups, knowledge bases and tags.",
+  ],
+  agentforce:[
+    "A Salesforce connected app with read access to agent metadata.",
+    "EDG keeps metadata only: agent, topics, actions and owner.",
+  ],
+  entraworkload:[
+    "A Microsoft Entra ID app registration with Application.Read.All.",
+    "EDG keeps metadata only: identity name, type, owner and creation date. Secrets and sign-in logs are never read.",
+  ],
   aigateway:[
     "A read-only token for the gateway's admin API, to list its agents, MCP servers and tools.",
     "Traces exported in OpenTelemetry GenAI format, or the gateway's own access log. Without traces EDG shows only what each agent is configured to use.",
@@ -57017,6 +57270,30 @@ const CONNECTOR_FIELDS = {
     {k:"failMode", grp:"scope",    l:"When unreachable",     type:"select", opts:["Block calls (fail closed)","Allow and log (fail open)"], help:"What the gateway does when it cannot reach EDG for a decision."},
     {k:"admission", grp:"scope",   l:"Only route agents approved in EDG", type:"toggle", val:true},
     {k:"quarantine", grp:"scope",  l:"Quarantine a tool when its schema changes", type:"toggle", val:true},
+  ],
+  copilotstudio:[
+    {k:"tenantId", grp:"conn",   l:"Tenant ID", ph:"72f988bf-86f1-41af-91ab-2d7cd011db47", type:"text", req:true},
+    {k:"envs", grp:"conn",       l:"Environments", ph:"Default, Production", type:"text", req:true, help:"Power Platform environments to scan."},
+    {k:"clientId", grp:"auth",   l:"Client ID", ph:"00000000-0000-0000-0000-000000000000", type:"text", req:true},
+    {k:"secret", grp:"auth",     l:"Client secret", ph:"\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022", type:"password", req:true, help:"Stored encrypted; never shown again after saving."},
+    {k:"window", grp:"scope",    l:"Sync", type:"select", opts:["Every 6 hours","Daily","Weekly"]},
+  ],
+  bedrockagents:[
+    {k:"roleArn", grp:"auth",    l:"IAM role ARN", ph:"arn:aws:iam::123456789012:role/edg-bedrock-read", type:"text", req:true},
+    {k:"externalId", grp:"auth", l:"External ID", ph:"edg-7f3a", type:"text"},
+    {k:"regions", grp:"conn",    l:"Regions", ph:"us-east-1, eu-west-1", type:"text", req:true},
+    {k:"window", grp:"scope",    l:"Sync", type:"select", opts:["Every 6 hours","Daily","Weekly"]},
+  ],
+  agentforce:[
+    {k:"instance", grp:"conn",   l:"Instance URL", ph:"https://jnj.my.salesforce.com", type:"text", req:true},
+    {k:"clientId", grp:"auth",   l:"Consumer key", ph:"3MVG9...", type:"text", req:true},
+    {k:"secret", grp:"auth",     l:"Consumer secret", ph:"\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022", type:"password", req:true},
+  ],
+  entraworkload:[
+    {k:"tenantId", grp:"conn",   l:"Tenant ID", ph:"72f988bf-86f1-41af-91ab-2d7cd011db47", type:"text", req:true},
+    {k:"clientId", grp:"auth",   l:"Client ID", ph:"00000000-0000-0000-0000-000000000000", type:"text", req:true},
+    {k:"secret", grp:"auth",     l:"Client secret", ph:"\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022", type:"password", req:true},
+    {k:"kinds", grp:"scope",     l:"Include", type:"select", opts:["Service principals and managed identities","Service principals only"]},
   ],
   aigateway:[
     {k:"vendor", grp:"conn",       l:"Gateway",              type:"select", req:true, opts:["agentgateway","Kong AI Gateway","Azure API Management","Databricks AI Gateway","Other (OpenTelemetry)"], help:"Any gateway that exports OpenTelemetry GenAI traces works through Other."},
