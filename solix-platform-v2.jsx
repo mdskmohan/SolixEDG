@@ -31858,6 +31858,8 @@ const SgwTrafficPanel = ({onAsset})=>{
 // Connections, where saving publishes a new revision to the replicas.
 // ═══════════════════════════════════════════════════════════════════════════
 const SGW_SETUP_STEPS = ["Deploy","Endpoint","Destinations","Controls","Review"];
+const sgwDefaultName = (env, conns) => { const base = `solix_ai_gateway_${{Production:"prod",Staging:"stg",Development:"dev"}[env]||"gw"}`;
+  let n = base, i = 2; while(conns.some(c=>c.setup.name===n)) n = `${base}_${i++}`; return n; };
 const sgwSlug = v => String(v||"").trim().toLowerCase();
 const sgwSlugOk = v => /^[a-z0-9][a-z0-9-]*$/.test(sgwSlug(v));
 const sgwNum = v => /^\d+$/.test(String(v||""));
@@ -32055,7 +32057,7 @@ const sgwEndpointOk = st => (st.placement==="hosted" || (!!st.host && sgwNum(st.
   && (!st.idp.required || (!!st.idp.issuer.trim() && !!st.idp.audience.trim() && /^https:\/\//.test(st.idp.jwks)));
 
 // ── Step: Destinations.
-const SgwDestinationsStep = ({st, set, checks, checking, onCheck, from})=>{
+const SgwDestinationsStep = ({st, set, checks, checking, onCheck, from, parked})=>{
   const [adding, setAdding] = useState(null);
   const [form, setForm] = useState({});
   const fUp = k => v => setForm(f=>({...f,[k]:v}));
@@ -32064,8 +32066,10 @@ const SgwDestinationsStep = ({st, set, checks, checking, onCheck, from})=>{
   const formErr = adding==="model" ? (!form.name?.trim() ? "Enter a model" : st.models.some(m=>m.name===form.name.trim()) ? "Already added"
         : sgwProv(form.provider).key && !form.apiKey ? "Enter the API key secret" : sgwProv(form.provider).region && !form.region ? "Enter a region" : null)
     : adding==="server" ? (!sgwSlugOk(form.name) ? "Name: lowercase letters, numbers, dashes" : st.servers.some(s=>s.name===sgwSlug(form.name)) ? "Already added"
-        : !/^https?:\/\/\S+/.test(form.url||"") ? "Enter the server URL" : form.auth!=="passthrough" && !form.auth ? "Enter the credential secret" : null)
-    : adding==="agent" ? (!sgwSlugOk(form.name) ? "Name: lowercase letters, numbers, dashes" : st.agents.some(a=>a.name===sgwSlug(form.name)) ? "Already added" : !/^https?:\/\/\S+/.test(form.url||"") ? "Enter the agent URL" : null)
+        : !/^https?:\/\/\S+/.test(form.url||"") ? "Enter the server URL" : hosted && sgwIsInternal(form.url) ? "Private address · use Your network to reach it"
+        : form.auth!=="passthrough" && !form.auth ? "Enter the credential secret" : null)
+    : adding==="agent" ? (!sgwSlugOk(form.name) ? "Name: lowercase letters, numbers, dashes" : st.agents.some(a=>a.name===sgwSlug(form.name)) ? "Already added"
+        : !/^https?:\/\/\S+/.test(form.url||"") ? "Enter the agent URL" : hosted && sgwIsInternal(form.url) ? "Private address · use Your network to reach it" : null)
     : null;
   const saveAdd = () => {
     if(adding==="model") set({models:[...st.models, {name:form.name.trim(), provider:form.provider, apiKey:sgwProv(form.provider).key?form.apiKey:"", region:sgwProv(form.provider).region?form.region:""}]});
@@ -32111,7 +32115,10 @@ const SgwDestinationsStep = ({st, set, checks, checking, onCheck, from})=>{
       {c.secret&&<SgwCheck ok={c.secretOk}>{c.secretOk?"Secret found":"Secret missing"}</SgwCheck>}</span>; };
   const failures = checks ? sgwDestList(st).filter(d=>checks[d.id]&&(!checks[d.id].reach||!checks[d.id].secretOk)) : [];
   const del = (k, item) => set({[k]:st[k].filter(x=>x!==item)});
+  const parkedNames = parked ? [...parked.servers, ...parked.agents].map(x=>x.name) : [];
   return (<>
+    {parkedNames.length>0&&<div style={{padding:"10px 14px",borderRadius:10,background:`${T.amber}12`,border:`1px solid ${T.amber}55`,fontSize:12.5,color:T.textSub}}>
+      <b style={{color:T.amber}}>Not available on Solix-hosted</b> · {parkedNames.join(", ")} use private addresses. They come back if you choose Your network.</div>}
     <SgwCard title="Check from the gateway" action={<Btn small variant={checks?undefined:"primary"} onClick={onCheck} disabled={checking||!from.length}>{checking?"Checking…":checks?"Check again":"Run check"}</Btn>}>
       <SgwKV k="Runs from" last={!checks}>{from.length?from.join(", "):"No connected replica"}</SgwKV>
       {checks&&<SgwKV k="Result" last>{failures.length
@@ -32210,7 +32217,10 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
   const nav = useNav();
   const sg = useSgw();
   const [cur, setCur] = useState(0);
-  const [st, setSt] = useState(()=>({...sgwClone(SGW_SETUP_SEED), name:"", host:"", tlsSecret:""}));
+  const [st, setSt] = useState(()=>({...sgwClone(SGW_SETUP_SEED), name:sgwDefaultName("Production", _sgw.conns), host:"", tlsSecret:""}));
+  const [autoName, setAutoName] = useState(true);
+  const [parked, setParked] = useState({servers:[], agents:[]});
+  const [tried, setTried] = useState(-1);
   const [replicas, setReplicas] = useState([]);
   const [token, setToken] = useState(()=>sgwNewToken());
   const [checking, setChecking] = useState(false);
@@ -32218,7 +32228,19 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
   const [dChecking, setDChecking] = useState(false);
   const [yamlOpen, setYamlOpen] = useState(false);
   const [createdId, setCreatedId] = useState(null);
-  const set = patch => { setSt(x=>({...x, ...patch}));
+  // Solix-hosted cannot reach private addresses: those destinations are set aside, and
+  // come back if the admin switches to "Your network".
+  const set = patch => {
+    if("name" in patch) setAutoName(false);
+    let n = {...st, ...patch};
+    if("env" in patch && autoName) n.name = sgwDefaultName(patch.env, sg.conns);
+    if(patch.placement==="hosted" && st.placement!=="hosted"){
+      const ps = n.servers.filter(x=>sgwIsInternal(x.url)), pa = n.agents.filter(x=>sgwIsInternal(x.url));
+      setParked({servers:ps, agents:pa}); n = {...n, servers:n.servers.filter(x=>!ps.includes(x)), agents:n.agents.filter(x=>!pa.includes(x))}; }
+    if(patch.placement==="network" && st.placement==="hosted"){
+      n = {...n, servers:[...n.servers, ...parked.servers.filter(x=>!n.servers.some(y=>y.name===x.name))], agents:[...n.agents, ...parked.agents.filter(x=>!n.agents.some(y=>y.name===x.name))]};
+      setParked({servers:[], agents:[]}); }
+    setSt(n);
     if(["models","servers","agents","placement","secretStore","region"].some(k=>k in patch)) setChecks(null);
     if("placement" in patch || "region" in patch) setReplicas([]); };
   const nameTaken = sg.conns.some(c=>c.setup.name===st.name.trim());
@@ -32230,20 +32252,30 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
       setChecking(false); }, 1400); };
   const runChecks = () => { setDChecking(true); setTimeout(()=>{ setChecks(sgwRunChecks(st, liveReps)); setDChecking(false); }, 1100); };
   const ready = sgwReadiness(st, liveReps, checks);
-  const valid = [
-    st.name.trim().length>=2 && !nameTaken && (st.placement==="hosted" || replicas.length>0),
-    sgwEndpointOk(st),
-    sgwDestList(st).length>0 && sgwChecksOk(st, checks),
-    sgwControlsOk(st),
-    ready.every(r=>r.ok),
-  ];
-  const blockMsg = [
-    !st.name.trim() ? "Enter a connection name" : nameTaken ? "Name already used" : "Check for replicas",
-    st.placement==="network"&&!st.host ? "Enter the hostname" : st.tlsMode==="gateway"&&!st.tlsSecret ? "Enter the certificate secret" : "Complete the identity provider",
-    sgwDestList(st).length===0 ? "Add at least one destination" : !checks ? "Run the check from the gateway" : "Fix the failed destinations",
-    "Hours must be numbers",
-    "Resolve the readiness items",
-  ];
+  const net = st.placement==="network";
+  const dl = sgwDestList(st);
+  const failed = checks ? dl.filter(d=>checks[d.id]&&(!checks[d.id].reach||!checks[d.id].secretOk)) : [];
+  // What still stops each step, in words the admin can act on.
+  const missing = [
+    [!st.name.trim()&&"Enter a connection name", nameTaken&&"Choose another name · this one is already used",
+     net&&!replicas.length&&"Install the gateway with the command below, then click Check for replicas"],
+    [net&&!st.host&&"Enter the hostname agents will call", net&&!sgwNum(st.port)&&"Enter the port",
+     net&&st.tlsMode==="gateway"&&!st.tlsSecret&&"Enter the certificate's secret name, or set TLS to Ends at your load balancer",
+     net&&st.tlsMode==="gateway"&&st.tlsSecret&&!sgwSecretFound(st,st.tlsSecret)&&`Certificate ${st.tlsSecret} is not in ${sgwStoreLabel(st)}`,
+     net&&!st.secretStore.prefix&&"Enter the secret path prefix",
+     st.idp.required&&!st.idp.issuer.trim()&&"Enter the identity provider issuer", st.idp.required&&!st.idp.audience.trim()&&"Enter the audience",
+     st.idp.required&&!/^https:\/\//.test(st.idp.jwks)&&"Enter the JWKS URL (https)"],
+    [!dl.length&&"Add at least one LLM model, MCP server or agent", dl.length>0&&(!checks||dChecking)&&"Wait for the check from the gateway to finish",
+     ...failed.map(f=>`${f.name}: ${checks[f.id].reach?checks[f.id].secret:checks[f.id].detail} · fix or remove it`)],
+    [!sgwNum(st.controls.offlineHours)&&"Enter hours for Keep running on the last configuration", !sgwNum(st.controls.bufferHours)&&"Enter hours for Buffer events",
+     !!st.controls.rateLimit&&!sgwNum(st.controls.rateLimit)&&"Requests per minute must be a number"],
+    ready.filter(r=>!r.ok).map(r=>`${r.l}: ${r.d}`),
+  ].map(a=>a.filter(Boolean));
+  const valid = missing.map(m=>m.length===0);
+  const goNext = () => { if(!valid[cur]){ setTried(cur); return; } setTried(-1); cur<4 ? setCur(cur+1) : create(); };
+  // The destination check runs by itself whenever the list changes.
+  useEffect(()=>{ if(cur===2 && !checks && !dChecking && from.length && dl.length){ const t = setTimeout(runChecks, 400); return ()=>clearTimeout(t); } },
+    [cur, checks, dChecking, st.models, st.servers, st.agents, st.placement]);
   const create = () => {
     const id = "sgw-"+Math.random().toString(36).slice(2,7);
     const hosted = st.placement==="hosted";
@@ -32254,7 +32286,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
     sgwRollout(id); setCreatedId(id);
   };
   const created = createdId ? sgwConn(sg, createdId) : null;
-  const rail = (label, i, state) => { const click = created ? null : i<0 ? ()=>onBackTo(i+2) : (i<=cur||valid.slice(0,i).every(Boolean)) ? ()=>setCur(i) : null;
+  const rail = (label, i, state) => { const click = created ? null : i<0 ? ()=>onBackTo(i+2) : (i<=cur||valid.slice(0,i).every(Boolean)) ? ()=>{ setTried(-1); setCur(i); } : null;
     return (<button key={label} onClick={click||undefined} disabled={!click}
       style={{display:"flex",alignItems:"center",gap:9,width:"100%",padding:"9px 11px",borderRadius:8,background:state==="on"?T.bgSurface:"transparent",border:`1px solid ${state==="on"?T.border:"transparent"}`,
         color:state==="on"?T.text:click?T.textSub:T.textMuted,fontSize:12.5,fontWeight:state==="on"?600:400,cursor:click?"pointer":"default",textAlign:"left",fontFamily:"inherit"}}>
@@ -32290,9 +32322,13 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
               <SgwRow last><span style={{flex:1}}>Replicas, configuration, enrollment and upgrades</span><Btn small onClick={()=>onDone(created.setup.name)}>Manage in Connections</Btn></SgwRow>
             </SgwCard>
           </> : <>
+            {tried===cur&&missing[cur].length>0&&<div style={{padding:"12px 14px",borderRadius:10,background:`${T.rose}0f`,border:`1px solid ${T.rose}55`}}>
+              <div style={{fontSize:12.5,fontWeight:700,color:T.rose,marginBottom:6}}>To continue</div>
+              {missing[cur].map(m=><div key={m} style={{fontSize:12.5,color:T.text,padding:"2px 0"}}>· {m}</div>)}
+            </div>}
             {cur===0&&<SgwDeployStep st={st} set={set} replicas={replicas} token={token} onRegenerate={()=>{ setToken(sgwNewToken()); setReplicas([]); }} checking={checking} onCheck={checkReplicas} nameTaken={nameTaken}/>}
             {cur===1&&<SgwEndpointStep st={st} set={set}/>}
-            {cur===2&&<SgwDestinationsStep st={st} set={set} checks={checks} checking={dChecking} onCheck={runChecks} from={from}/>}
+            {cur===2&&<SgwDestinationsStep st={st} set={set} checks={checks} checking={dChecking} onCheck={runChecks} from={from} parked={parked}/>}
             {cur===3&&<SgwControlsStep st={st} set={set}/>}
             {cur===4&&<>
               <SgwCard title="Readiness">
@@ -32318,11 +32354,11 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
           </div>
         </div>
         <div style={{padding:"16px 32px",borderTop:`1px solid ${T.border}`,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}}>
-          {created ? <span/> : <Btn ghost onClick={()=>cur===0?onBackTo(1):setCur(cur-1)}>Back</Btn>}
+          {created ? <span/> : <Btn ghost onClick={()=>{ setTried(-1); cur===0?onBackTo(1):setCur(cur-1); }}>Back</Btn>}
           <div style={{display:"flex",alignItems:"center",gap:14}}>
-            {!created&&!valid[cur]&&<span style={{fontSize:11.5,color:T.textMuted}}>{blockMsg[cur]}</span>}
+            {!created&&!valid[cur]&&<span style={{fontSize:12,color:T.amber,maxWidth:420,textAlign:"right"}}>{missing[cur][0]}{missing[cur].length>1?` · +${missing[cur].length-1} more`:""}</span>}
             {created ? <Btn variant="primary" onClick={()=>onDone(created.setup.name)}>Done</Btn>
-              : <Btn variant="primary" disabled={!valid[cur]} onClick={()=>cur<4?setCur(cur+1):create()}>{cur<4 ? `${SGW_SETUP_STEPS[cur+1]} →` : "Create connection"}</Btn>}
+              : <Btn variant="primary" onClick={goNext}>{cur<4 ? `${SGW_SETUP_STEPS[cur+1]} →` : "Create connection"}</Btn>}
           </div>
         </div>
       </div>
@@ -32346,6 +32382,9 @@ const SgwConnectionDrawer = ({id, onClose, onToast})=>{
   const dirty = JSON.stringify(draft)!==JSON.stringify(c.setup);
   const set = patch => { setDraft(x=>({...x, ...patch})); if(["models","servers","agents","secretStore"].some(k=>k in patch)){ setChecks(null); setDestDirty(true); } };
   const from = sgwCheckFrom(draft, c.replicas);
+  useEffect(()=>{ if(destDirty && !checks && !checking && from.length){ const t = setTimeout(()=>{ setChecking(true);
+      setTimeout(()=>{ setChecks(sgwRunChecks(draft, c.replicas)); setChecking(false); }, 900); }, 400); return ()=>clearTimeout(t); } },
+    [destDirty, checks, checking, draft && draft.models, draft && draft.servers, draft && draft.agents]);
   const canSave = dirty && sgwEndpointOk(draft) && sgwControlsOk(draft) && sgwDestList(draft).length>0 && (!destDirty || sgwChecksOk(draft, checks));
   const saveMsg = !dirty ? "" : !sgwEndpointOk(draft) ? "Complete the endpoint" : !sgwControlsOk(draft) ? "Fix the controls" : sgwDestList(draft).length===0 ? "Add a destination" : destDirty&&!sgwChecksOk(draft,checks) ? "Run the destination check" : "";
   const save = () => { const changed = []; ["models","servers","agents"].forEach(k=>{ if(JSON.stringify(draft[k])!==JSON.stringify(c.setup[k])) changed.push(k==="models"?"LLM models":k==="servers"?"MCP servers":"A2A agents"); });
