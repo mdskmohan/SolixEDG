@@ -31401,7 +31401,7 @@ const AgentsView = ({onAsset, onToast})=>{
         </AiTable>}
 
         {regOpen&&<RegisterAgentDrawer onClose={()=>setRegOpen(false)} onToast={onToast} onAsset={onAsset}/>}
-        {tab==="gateways"&&<AiTable cols={["Gateway","Vendor","Environment","Endpoint","Agents","MCP servers","Synced",""]}>
+        {tab==="gateways"&&<AiTable cols={["Gateway","Vendor","Environment","Endpoint","Agents","MCP servers","Synced"]}>
           {gateways.map(a=>{ const m = AI_GATEWAY_META[a.name]||{}; return (
             <tr key={a.id} style={aiTr}>
               <td style={akgTd}><span style={{display:"inline-flex",gap:6,alignItems:"center"}}><AiLink name={a.name} ai onAsset={onAsset}/>{m.native&&<AiNativePill/>}</span></td>
@@ -31410,7 +31410,6 @@ const AgentsView = ({onAsset, onToast})=>{
               <td style={akgTd}>{Object.keys(AGENT_META).filter(x=>AGENT_META[x].gateway===a.name).length}</td>
               <td style={akgTd}>{Object.keys(MCP_SERVER_META).filter(x=>MCP_SERVER_META[x].gateway===a.name).length}</td>
               <td style={akgTd}>{m.synced}</td>
-              <td style={{...akgTd,textAlign:"right",whiteSpace:"nowrap"}}>{m.native&&<Btn small onClick={()=>onAsset({...a,_tab:"gwconfig"})}>Configure</Btn>}</td>
             </tr>); })}
         </AiTable>}
       </div>
@@ -32964,7 +32963,7 @@ const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}
         ...(asset.type==="AI Agent"||asset.type==="MCP Tool"?[{key:"aidata",label:"Data Used"},{key:"lineage",label:"Lineage"}]:[]),
         ...(asset.type==="AI Agent"&&aiIsNative((AGENT_META[asset.name]||{}).gateway)?[{key:"aidecisions",label:"Decisions"}]:[]),
         ...(asset.type==="AI Gateway"?(aiIsNative(asset.name)
-          ? [{key:"gwconfig",label:"Configuration"},{key:"gwtraffic",label:"Traffic"},{key:"aidecisions",label:"Decisions"}]
+          ? [{key:"gwtraffic",label:"Traffic"},{key:"aidecisions",label:"Decisions"}]
           : [{key:"airoutes",label:"Routes"}]):[]),
         {key:"kg",label:"Knowledge Graph"},
         {key:"customprops",label:"Custom Properties"},
@@ -33163,7 +33162,6 @@ const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}
         {tab==="aitools"     && isAI && <AiToolsPanel asset={data} onAsset={onAsset}/>}
         {tab==="aidata"      && isAI && <AiDataUsedPanel asset={data} onAsset={onAsset}/>}
         {tab==="airoutes"    && isAI && <AiRoutesPanel asset={data} onAsset={onAsset}/>}
-        {tab==="gwconfig"    && isAI && <SgwConfigPanel onToast={onToast}/>}
         {tab==="gwtraffic"   && isAI && <SgwTrafficPanel onAsset={onAsset}/>}
         {tab==="aidecisions" && isAI && <AiDecisionsPanel asset={data} onAsset={onAsset} onNav={onNav}/>}
         {tab==="akgtables"   && isAKG && <AkgTablesPanel asset={data} onAsset={onAsset}/>}
@@ -57306,7 +57304,7 @@ const AddServiceWizard = ({onClose, onDone}) => {
                 <button key={s.id} onClick={()=>{if(reachable)setStep(i);}} disabled={!reachable}
                   style={{display:"flex",alignItems:"center",gap:9,width:"100%",padding:"9px 11px",borderRadius:8,background:on?T.bgSurface:"transparent",border:`1px solid ${on?T.border:"transparent"}`,color:on?T.text:reachable?T.textMuted:T.borderLight,fontSize:12.5,fontWeight:on?700:500,cursor:reachable?"pointer":"default",textAlign:"left",boxShadow:on?"0 1px 2px rgba(0,0,0,.06)":"none"}}>
                   <span style={{width:8,height:8,borderRadius:"50%",flexShrink:0,background:done?"#ee2424":T.borderLight}}/>
-                  <span style={{flex:1}}>{s.label}</span>
+                  <span style={{flex:1}}>{s.id==="filters"&&connector==="solixgateway"?"Gateway":s.label}</span>
                   {i===STEPS.length-1&&<span style={{fontSize:9.5,fontWeight:700,padding:"1px 6px",borderRadius:8,background:T.bgElevated,color:T.textMuted}}>last</span>}
                 </button>
               );
@@ -57723,6 +57721,18 @@ const AddServiceWizard = ({onClose, onDone}) => {
           {step===3&&(
             <div className="fadeIn" style={{display:"flex",flexDirection:"column",gap:20}}>
 
+              {/* Solix AI Gateway: gateways, listeners, routes, LLM models and MCP servers,
+                  in agentgateway's configuration model, set up as part of the connection. */}
+              {connector==="solixgateway"&&(
+              <div style={{background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:14,padding:"20px 22px"}}>
+                <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:14}}>
+                  <div style={{width:3,height:16,borderRadius:2,background:"#ee2424",flexShrink:0}}/>
+                  <span style={{fontSize:11,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:"0.1em"}}>Gateway configuration</span>
+                </div>
+                <SgwConfigPanel/>
+              </div>
+              )}
+
               {/* A source with nothing to filter shows no filter card - not an empty one.
                   BigID is scoped by picking its data sources, which happens on Configure. */}
               {scope.dims.length>0&&(
@@ -57980,7 +57990,7 @@ const AddServiceWizard = ({onClose, onDone}) => {
                     : step===1
                     ? "Configure Connection →"
                     : step===2
-                    ? (testState==="running"?"Testing…":testState==="success"?"Set Filters →":"Test Connection First")
+                    ? (testState==="running"?"Testing…":testState==="success"?(connector==="solixgateway"?"Configure Gateway →":"Set Filters →"):"Test Connection First")
                     : "Review →"}
                 </button>
               : <div style={{display:"flex",gap:8}}>
