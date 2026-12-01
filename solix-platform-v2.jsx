@@ -1822,18 +1822,15 @@ const AI_GATEWAY_META = {
   "solix-ai-gateway":{native:true, vendor:"Solix AI Gateway", core:"agentgateway · Apache 2.0", version:"1.0.0", env:"Production",
     endpoint:"https://agents.corp.local", controlPlane:"Solix EDG", traffic:"Model, MCP and A2A",
     telemetry:"Every call decided and logged", window:"Last 7 days", synced:"Live"},
-  "agentgateway-prod":{native:false, vendor:"agentgateway", version:"0.9.2", env:"Production", endpoint:"https://ai-gw.corp.local",
-    telemetry:"OpenTelemetry GenAI traces", window:"Last 7 days", synced:"2026-11-23 06:00",
-    policies:["OAuth 2.0 token required on every call","PII redaction on tool responses","Rate limit · 600 calls/min per agent"]},
 };
 const MCP_SERVER_META = {
   "snowflake-mcp":    {gateway:AI_NATIVE_GW,        transport:"Streamable HTTP", endpoint:"/mcp/snowflake",  auth:"OAuth 2.0",     conn:"Snowflake DWH",
     tools:["snowflake.run_sql","snowflake.query_semantic_view"]},
   "oracle-hr-mcp":    {gateway:AI_NATIVE_GW,        transport:"Streamable HTTP", endpoint:"/mcp/oracle-hr",  auth:"OAuth 2.0",     conn:"Oracle ERP",
     tools:["oracle_hr.get_employee","oracle_hr.list_org_chart"]},
-  "ecs-docs-mcp":     {gateway:"agentgateway-prod", transport:"Streamable HTTP", endpoint:"/mcp/ecs-docs",   auth:"Service token", conn:"Solix ECS",
+  "ecs-docs-mcp":     {gateway:AI_NATIVE_GW, transport:"Streamable HTTP", endpoint:"/mcp/ecs-docs",   auth:"Service token", conn:"Solix ECS",
     tools:["ecs.search_contracts"]},
-  "databricks-uc-mcp":{gateway:"agentgateway-prod", transport:"Streamable HTTP", endpoint:"/mcp/databricks", auth:"OAuth 2.0",     conn:"Databricks",
+  "databricks-uc-mcp":{gateway:AI_NATIVE_GW, transport:"Streamable HTTP", endpoint:"/mcp/databricks", auth:"OAuth 2.0",     conn:"Databricks",
     tools:["databricks.get_features"]},
 };
 const MCP_TOOL_META = {
@@ -1877,14 +1874,14 @@ const AGENT_META = {
       {asset:"employees", configured:true, observed:_obs(3905,"4 min ago"), via:"oracle_hr.get_employee"},
     ]},
   "Contract Review Agent":{platform:"Amazon Bedrock Agents", model:"Claude Haiku 5.5", identity:"Delegated · end user",
-    gateway:"agentgateway-prod", firstSeen:"2026-10-01", lastActive:"2h ago",
+    gateway:AI_NATIVE_GW, firstSeen:"2026-10-01", lastActive:"2h ago",
     purpose:{text:"Contract clause search", personalData:false},
     tools:["ecs.search_contracts"],
     uses:[
       {asset:"contracts_2025.pdf", configured:true, observed:_obs(276,"2h ago"), via:"ecs.search_contracts"},
     ]},
   "Churn Model Assistant":{platform:"Databricks Mosaic AI", model:"Llama 3.3 70B", identity:"Service principal · svc-churn",
-    gateway:"agentgateway-prod", firstSeen:"2026-07-15", lastActive:"35 min ago",
+    gateway:AI_NATIVE_GW, firstSeen:"2026-07-15", lastActive:"35 min ago",
     purpose:{text:"Churn score explanation", personalData:false},
     tools:["databricks.get_features"],
     uses:[
@@ -1932,9 +1929,9 @@ const AGENT_DEPLOYMENTS = {
   "HR Helpdesk Agent":[
     {id:"hr-helpdesk-prod", env:"Production", region:"eu-west-1", version:"1.6.2", principal:"svc-hr-helpdesk", binding:"verified", ref:"bind-11-v1", since:"2026-09-22", last:"4 min ago"}],
   "Contract Review Agent":[
-    {id:"contract-review-prod", env:"Production", region:"us-west-2", version:"3.0.1", principal:"—", binding:"external", ref:"—", since:"2026-10-01", last:"2h ago"}],
+    {id:"contract-review-prod", env:"Production", region:"us-west-2", version:"3.0.1", principal:"wl-contract-review", match:"client", binding:"verified", ref:"bind-05-v1", since:"2026-10-01", last:"2h ago"}],
   "Churn Model Assistant":[
-    {id:"churn-assist-prod", env:"Production", region:"us-east-1", version:"0.9.4", principal:"—", binding:"external", ref:"—", since:"2026-07-15", last:"35 min ago"}],
+    {id:"churn-assist-prod", env:"Production", region:"us-east-1", version:"0.9.4", principal:"svc-churn", binding:"verified", ref:"bind-03-v2", since:"2026-07-15", last:"35 min ago"}],
   "Finance Close Agent":[
     {id:"fin-close-prod",    env:"Production", region:"us-east-1", version:"1.2.0", principal:"svc-fin-close",     binding:"verified", ref:"bind-15-v2", since:"2026-10-28", last:"6h ago"},
     {id:"fin-close-staging", env:"Staging",    region:"us-east-1", version:"1.2.0", principal:"svc-fin-close-stg", binding:"revoked",  ref:"bind-14-v1", since:"2026-10-20", last:"2026-11-02",
@@ -1952,7 +1949,7 @@ const AGENT_CANDIDATES_SEED = [
    reason:"Unbound workload declares an agent identifier", proposed:"Claims Review Agent", status:"new"},
   {id:"cand-02", declared:"pricing-copilot · pricing-bot", principal:"svc-shared-analytics", env:"Production", gateway:AI_NATIVE_GW, first:"2026-11-27 09:40", last:"1h ago", calls:311,
    reason:"Shared identity declares two different agent names", proposed:null, status:"conflict"},
-  {id:"cand-03", declared:"inventory-forecaster", principal:"wl-inv-fcst", env:"Production", gateway:"agentgateway-prod", first:"2026-11-25 07:15", last:"3h ago", calls:1208,
+  {id:"cand-03", declared:"inventory-forecaster", principal:"wl-inv-fcst", env:"Production", gateway:AI_NATIVE_GW, first:"2026-11-25 07:15", last:"3h ago", calls:1208,
    reason:"Unbound workload declares an agent identifier", proposed:null, status:"new"},
   {id:"cand-04", declared:"hr-helpdesk", principal:"wl-hr-sandbox", env:"Sandbox", gateway:AI_NATIVE_GW, first:"2026-11-10 11:20", last:"2026-11-12", calls:9,
    reason:"Unbound workload declares an agent identifier", proposed:"HR Helpdesk Agent", status:"dismissed", decision:{by:"james.oh", at:"2026-11-13", why:"Developer sandbox, not a deployment"}},
@@ -1971,15 +1968,15 @@ const AGENT_MATCH = {subject:{l:"Subject (sub)"}, client:{l:"Client ID (azp)"}};
 ["Sales Insights Agent","Support Triage Agent"].forEach(a=>agentDeployments(a).forEach(d=>{ d.match = "client"; }));
 Object.values(AGENT_DEPLOYMENTS).flat().forEach(d=>{ if(!d.match) d.match = "subject"; });
 
-// ── Where each agent's registration came from, with the source system's own IDs.
+// ── How each agent entered EDG: registered by its owner, or created from a gateway candidate.
 const AGENT_REGISTRATION = {
-  "Sales Insights Agent": {source:"Snowflake Cortex Agents", extId:"COMMERCE.AGENTS.SALES_INSIGHTS", deps:{"sales-insights-prod":"SALES_INSIGHTS@PROD","sales-insights-dev":"SALES_INSIGHTS@DEV"}, registered:"2026-08-04", modified:"2026-11-28"},
-  "HR Helpdesk Agent":    {source:"Microsoft Copilot Studio", extId:"cr4f2_hrhelpdesk", deps:{"hr-helpdesk-prod":"env-prod/cr4f2_hrhelpdesk"}, registered:"2026-09-22", modified:"2026-11-26"},
-  "Contract Review Agent":{source:"Amazon Bedrock Agents", extId:"AGT7XK2Q9M", deps:{"contract-review-prod":"AGT7XK2Q9M/alias/PROD"}, registered:"2026-10-01", modified:"2026-11-02"},
-  "Churn Model Assistant":{source:"Solix EAI", extId:"agt-0811", deps:{"churn-assist-prod":"dep-0811-prod"}, registered:"2026-07-15", modified:"2026-11-10"},
-  "Finance Close Agent":  {source:"Manual · EDG", extId:null, deps:{}, registered:"2026-10-28", modified:"2026-11-29"},
-  "Support Triage Agent": {source:"Microsoft Copilot Studio", extId:"cr4f2_supporttriage", deps:{"support-triage-prod":"env-prod/cr4f2_supporttriage"}, registered:"2026-11-20", modified:"2026-11-20"},
-  "Claims Review Agent":  {source:"Solix EAI", extId:"agt-0977", deps:{"claims-dev":"dep-0977-dev","claims-prod":"dep-0977-prod"}, registered:"2026-11-28", modified:"2026-11-29"},
+  "Sales Insights Agent": {source:"Registered in EDG", by:"maya.chen", registered:"2026-08-04", modified:"2026-11-28"},
+  "HR Helpdesk Agent":    {source:"Created from a gateway candidate", by:"james.oh", registered:"2026-09-22", modified:"2026-11-26"},
+  "Contract Review Agent":{source:"Registered in EDG", by:"sarah.kim", registered:"2026-10-01", modified:"2026-11-02"},
+  "Churn Model Assistant":{source:"Registered in EDG", by:"priya.nair", registered:"2026-07-15", modified:"2026-11-10"},
+  "Finance Close Agent":  {source:"Registered in EDG", by:"sarah.kim", registered:"2026-10-28", modified:"2026-11-29"},
+  "Support Triage Agent": {source:"Created from a gateway candidate", by:"alex.wu", registered:"2026-11-20", modified:"2026-11-20"},
+  "Claims Review Agent":  {source:"Registered in EDG", by:"sarah.kim", registered:"2026-11-28", modified:"2026-11-29"},
 };
 
 // ── What the gateway can see for each kind of agent platform, and where its token comes from.
@@ -2026,30 +2023,6 @@ const MCP_TOOL_SCHEMA = {
   "databricks.get_features":       {in:[["customer_id","string",true]], out:["churn_score","ltv","features"]},
 };
 const MCP_LISTED = {at:"2026-12-01 09:42", protocol:"MCP 2025-06-18"};
-
-// ── Identity provider: every workload identity, the denominator for inventory coverage.
-const IDP_WORKLOADS = [
-  ["wl-sales-prod","Sales Insights (prod)","2026-08-01","maya.chen"],["wl-sales-dev","Sales Insights (dev)","2026-10-10","maya.chen"],
-  ["svc-hr-helpdesk","HR Helpdesk","2026-09-20","james.oh"],["svc-fin-close","Finance Close","2026-10-25","sarah.kim"],["svc-fin-close-stg","Finance Close (staging)","2026-10-18","sarah.kim"],
-  ["wl-support-prod","Support Triage","2026-11-19","alex.wu"],["wl-claims-dev","Claims Review (dev)","2026-11-27","sarah.kim"],["wl-claims-prod","Claims Review (prod)","2026-11-28","sarah.kim"],
-  ["wl-claims-uat","Claims Review (UAT)","2026-11-29","sarah.kim"],["svc-shared-analytics","Shared analytics","2026-06-02","dev.patel"],["wl-inv-fcst","Inventory forecasting","2026-11-24","priya.nair"],
-  ["wl-hr-sandbox","HR sandbox","2026-11-09","james.oh"],["svc-etl-scripts","ETL scripts","2025-12-14","dev.patel"],["svc-batch-runner","Batch runner","2026-03-03","dev.patel"],
-  ["app-it-servicedesk","IT Service Desk (Copilot Studio)","2026-11-30","james.oh"],
-].map(([principal, app, created, owner])=>({principal, app, created, owner, idp:"Microsoft Entra ID"}));
-
-// ── Where the inventory comes from.
-const AGENT_SOURCES = [
-  {name:"Solix AI Gateway",         kind:"Gateway traffic",      status:"Connected", last:"Live",             found:"Verified calls, candidates, unattributed"},
-  {name:"agentgateway-prod",        kind:"OpenTelemetry traces", status:"Connected", last:"2026-11-23 06:00", found:"Contract Review, Churn Model"},
-  {name:"Solix EAI",                kind:"Agent registry",       status:"Connected", last:"2026-12-01 06:00", found:"2 agents"},
-  {name:"Microsoft Copilot Studio", kind:"Agent registry",       status:"Connected", last:"2026-12-01 05:00", found:"3 agents · 1 not in EDG"},
-  {name:"Microsoft Entra ID",       kind:"Identity provider",    status:"Connected", last:"2026-12-01 05:30", found:`${IDP_WORKLOADS.length} workload identities`},
-  {name:"Amazon Bedrock Agents",    kind:"Agent registry",       status:"Not connected"},
-  {name:"Salesforce Agentforce",    kind:"Agent registry",       status:"Not connected"},
-];
-AGENT_CANDIDATES_SEED.forEach(c=>{ c.source = c.source || "Gateway"; });
-AGENT_CANDIDATES_SEED.push({id:"cand-05", declared:"IT Service Desk Agent", principal:"app-it-servicedesk", env:"Production", gateway:"—", first:"2026-11-30 05:00", last:"Not seen at the gateway", calls:0,
-  reason:"In the Copilot Studio registry · not registered in EDG", proposed:null, status:"new", source:"Copilot Studio"});
 
 // ── Native gateway: runtime rules, decisions, quarantine ──
 // A runtime rule either comes from a policy in the Policies section (so one policy
@@ -2098,9 +2071,7 @@ const AI_ASSETS = (()=>{
   const base = (name,type,gw,x) => ({id:id++, name, type, cert:"Approved", quality:0, usage:"", updated:"1h ago",
     tier:2, rows:"—", size:"—", tags:[], ...conn(gw), ...x});
   out.push(base(AI_NATIVE_GW,"AI Gateway",AI_NATIVE_GW,{domain:"Platform", owner:"james.oh", owners:["james.oh"], steward:"james.oh", stewards:["james.oh"],
-    db:"Solix AI Gateway · Production", description:"Solix's native AI gateway. Routes only agents approved in EDG and decides every MCP tool call against runtime rules from the Policies section."}));
-  out.push(base("agentgateway-prod","AI Gateway","agentgateway-prod",{domain:"Platform", owner:"james.oh", owners:["james.oh"], steward:"james.oh", stewards:["james.oh"],
-    db:"agentgateway · Production", description:"Third-party AI gateway. EDG reads the agents, MCP servers and tools it routes, and its traces."}));
+    db:"Solix AI Gateway · Production", description:"Solix AI Gateway. Every agent's LLM, MCP and A2A calls go through it; it routes only agents approved in EDG and applies the runtime rules from the Policies section."}));
   const SERVER_OWNER = {"snowflake-mcp":["maya.chen","Commerce"], "oracle-hr-mcp":["james.oh","Platform"], "ecs-docs-mcp":["sarah.kim","Finance"], "databricks-uc-mcp":["priya.nair","ML"]};
   Object.entries(MCP_SERVER_META).forEach(([n,m])=>{ const [o,d] = SERVER_OWNER[n];
     out.push(base(n,"MCP Server",m.gateway,{domain:d, owner:o, owners:[o], steward:o, stewards:[o], db:`${m.gateway} · ${n}`,
@@ -31327,14 +31298,12 @@ const AgentDeclaredCards = ({asset, onToast})=>{
   return (<>
     <Card2><div style={{padding:"14px 16px"}}>
       <SH title="Registration"/>
-      <DbtProps rows={reg ? [["Source",reg.source],["External agent ID",reg.extId?<span style={akgMono}>{reg.extId}</span>:"—"],
-        ["External deployment IDs",Object.keys(reg.deps||{}).length?Object.entries(reg.deps).map(([k,v])=><div key={k} style={akgMono}>{k} → {v}</div>):"—"],
-        ["Registered",reg.registered],["Source last modified",reg.modified]] : [["Source","Manual · EDG"],["External agent ID","—"]]}/>
+      <DbtProps rows={reg ? [["Source",reg.source],["Registered by",reg.by],["Registered",reg.registered],["Last changed",reg.modified]] : [["Source","Registered in EDG"]]}/>
     </div></Card2>
     <Card2><div style={{padding:"14px 16px"}}>
       <SH title="Gateway visibility" sub={m.platform}/>
       {p ? <DbtProps rows={[["LLM calls",<AgentVisPill v={p.llm}/>],["MCP tool calls",<AgentVisPill v={p.mcp}/>],["A2A calls",<AgentVisPill v={p.a2a}/>],
-        ["Other evidence",p.other],["Workload token from",p.token],
+        ["Workload token from",p.token],
         ["Agent identified by",[...new Set(deps.map(d=>AGENT_MATCH[d.match||"subject"].l))].join(", ")||"—"]]}/>
         : <div style={{fontSize:12.5,color:T.textMuted}}>Unknown platform</div>}
     </div></Card2>
@@ -31361,44 +31330,34 @@ const McpToolDeclared = ({name})=>{
 
 // ── Coverage: how complete the inventory is, and what the gateway can and cannot see.
 const AgentsCoverage = ({onToast, onRegister})=>{
-  useAgentsVer(); const nav = useNav();
+  useAgentsVer();
   const agents = ASSETS.filter(a=>a.type==="AI Agent");
   const deps = agents.flatMap(a=>agentDeployments(a.name).map(d=>({...d, agent:a.name}))).filter(d=>d.binding!=="revoked");
   const observed = deps.filter(d=>d.last);
-  const bound = new Set(Object.values(AGENT_DEPLOYMENTS).flat().filter(d=>d.binding==="verified"||d.binding==="pending").map(d=>d.principal));
-  const unbound = IDP_WORKLOADS.filter(w=>!bound.has(w.principal));
   const pct = (a,b) => b ? Math.round(a/b*100) : 0;
-  const cand = p => AGENT_CANDIDATES_SEED.find(c=>c.principal===p);
-  const unattr = p => AGENT_UNATTRIBUTED.filter(u=>u.principal===p).reduce((s,u)=>s+u.calls,0);
-  const regOnly = AGENT_CANDIDATES_SEED.filter(c=>c.source!=="Gateway"&&(c.status==="new"||c.status==="conflict"));
-  const platforms = [...new Set([...Object.keys(AGENT_PLATFORM_INFO)])];
+  // Identities the gateway has seen calling that no agent claims: open candidates and unattributed callers.
+  const seen = [
+    ...AGENT_CANDIDATES_SEED.filter(c=>c.status==="new"||c.status==="conflict").map(c=>({principal:c.principal, as:`Candidate · ${c.declared}`, calls:c.calls, last:c.last})),
+    ...AGENT_UNATTRIBUTED.map(u=>({principal:u.principal, as:`Unattributed · ${u.route}`, calls:u.calls, last:u.last})),
+  ];
+  const ids = [...new Set(seen.map(x=>x.principal))];
   return (<div style={{display:"flex",flexDirection:"column",gap:16}}>
     <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:12}}>
       <Metric label="Deployments observed · 7 days" value={`${pct(observed.length,deps.length)}%`} sub={`${observed.length} of ${deps.length} registered deployments`}/>
-      <Metric label="Workload identities with an agent" value={`${pct(IDP_WORKLOADS.length-unbound.length,IDP_WORKLOADS.length)}%`} sub={`${IDP_WORKLOADS.length-unbound.length} of ${IDP_WORKLOADS.length} in Microsoft Entra ID`}/>
-      <Metric label="In registries, not in EDG" value={String(regOnly.length)} sub="Review in Discovery" color={regOnly.length?T.amber:null}/>
+      <Metric label="Identities without an agent" value={String(ids.length)} sub="Seen calling through the gateway" color={ids.length?T.amber:null}/>
+      <Metric label="Candidates to review" value={String(AGENT_CANDIDATES_SEED.filter(c=>c.status==="new"||c.status==="conflict").length)} sub="Review in Discovery"/>
       <Metric label="Unattributed calls · 7 days" value={AGENT_UNATTRIBUTED.reduce((s,u)=>s+u.calls,0).toLocaleString()} sub="Never counted as agents"/>
     </div>
-    <SH title="Inventory sources"/>
-    <AiTable cols={["Source","Provides","Status","Last sync","Found",""]}>
-      {AGENT_SOURCES.map(s=>(
-        <tr key={s.name} style={aiTr}>
-          <td style={{...akgTd,color:T.text,fontWeight:600}}>{s.name}</td><td style={akgTd}>{s.kind}</td>
-          <td style={akgTd}><span style={{color:s.status==="Connected"?T.green:T.textMuted,fontWeight:600}}>{s.status}</span></td>
-          <td style={akgTd}>{s.last||"—"}</td><td style={akgTd}>{s.found||"—"}</td>
-          <td style={{...akgTd,textAlign:"right"}}>{s.status!=="Connected"&&<Btn small onClick={()=>nav&&nav("settings",{section:"connections"})}>Connect</Btn>}</td>
+    <SH title="Identities without an agent" sub="Seen calling through the Solix AI Gateway"/>
+    <AiTable cols={["Workload identity","Seen as","Calls · 7 days","Last seen",""]} empty={seen.length?null:"Every identity seen at the gateway belongs to an agent"}>
+      {seen.map((w,i)=>(
+        <tr key={w.principal+i} style={aiTr}>
+          <td style={akgTd}><span style={akgMono}>{w.principal}</span></td><td style={akgTd}>{w.as}</td>
+          <td style={akgTd}>{aiCalls(w.calls)}</td><td style={akgTd}>{w.last}</td>
+          <td style={{...akgTd,textAlign:"right"}}><Btn small ghost onClick={onRegister}>Register agent</Btn></td>
         </tr>))}
     </AiTable>
-    <SH title="Workload identities without an agent" sub="From Microsoft Entra ID · the inventory denominator"/>
-    <AiTable cols={["Workload identity","Application","Created","Owner","Seen at the gateway",""]} empty={unbound.length?null:"Every workload identity is bound to an agent"}>
-      {unbound.map(w=>{ const c = cand(w.principal), u = unattr(w.principal); return (
-        <tr key={w.principal} style={aiTr}>
-          <td style={akgTd}><span style={akgMono}>{w.principal}</span></td><td style={akgTd}>{w.app}</td><td style={akgTd}>{w.created}</td><td style={akgTd}>{w.owner}</td>
-          <td style={akgTd}>{c ? `Candidate · ${c.declared}${c.calls?` · ${c.calls.toLocaleString()} calls`:""}` : u ? `Unattributed · ${u.toLocaleString()} calls` : "No"}</td>
-          <td style={{...akgTd,textAlign:"right"}}><Btn small ghost onClick={onRegister}>Register agent</Btn></td>
-        </tr>); })}
-    </AiTable>
-    <SH title="Deployments" sub="Observed = at least one verified call in the last 7 days"/>
+    <SH title="Deployments" sub="Observed = at least one verified call through the gateway in the last 7 days"/>
     <AiTable cols={["Deployment","Agent","Environment","Binding","Observed"]}>
       {deps.map(d=>(
         <tr key={d.agent+d.id} style={aiTr}>
@@ -31408,12 +31367,12 @@ const AgentsCoverage = ({onToast, onRegister})=>{
         </tr>))}
     </AiTable>
     <SH title="What the gateway sees by platform"/>
-    <AiTable cols={["Platform","Agents","LLM calls","MCP tool calls","A2A","Other evidence","Workload token from"]}>
-      {platforms.map(pl=>{ const p = AGENT_PLATFORM_INFO[pl]; const n = agents.filter(a=>(AGENT_META[a.name]||{}).platform===pl).length; return (
+    <AiTable cols={["Platform","Agents","LLM calls","MCP tool calls","A2A","Workload token from"]}>
+      {Object.keys(AGENT_PLATFORM_INFO).map(pl=>{ const p = AGENT_PLATFORM_INFO[pl]; const n = agents.filter(a=>(AGENT_META[a.name]||{}).platform===pl).length; return (
         <tr key={pl} style={aiTr}>
           <td style={{...akgTd,color:T.text,fontWeight:600}}>{pl}</td><td style={akgTd}>{n||"—"}</td>
           <td style={akgTd}><AgentVisPill v={p.llm}/></td><td style={akgTd}><AgentVisPill v={p.mcp}/></td><td style={akgTd}><AgentVisPill v={p.a2a}/></td>
-          <td style={akgTd}>{p.other}</td><td style={{...akgTd,maxWidth:260}}>{p.token}</td>
+          <td style={{...akgTd,maxWidth:280}}>{p.token}</td>
         </tr>); })}
     </AiTable>
   </div>);
@@ -31520,12 +31479,11 @@ const AgentsView = ({onAsset, onToast})=>{
 
         {tab==="coverage"&&<AgentsCoverage onToast={onToast} onRegister={()=>setRegOpen(true)}/>}
         {tab==="discovery"&&<div style={{display:"flex",flexDirection:"column",gap:16}}>
-          <SH title="Candidates" sub="Workloads that declare an agent identity, and agents found in registries, that are not registered in EDG"/>
-          <AiTable cols={["Declared identity","Source","Workload identity","Environment","Gateway","First · last seen","Calls","Reason","Status",""]} empty={cands.length?null:"No candidates"}>
+          <SH title="Candidates" sub="Workloads seen at the Solix AI Gateway that declare an agent identity and are not registered in EDG"/>
+          <AiTable cols={["Declared identity","Workload identity","Environment","Gateway","First · last seen","Calls","Reason","Status",""]} empty={cands.length?null:"No candidates"}>
             {cands.map(c=>{ const st = CAND_STATUS[c.status]; const open = c.status==="new"||c.status==="conflict"; const pick = linkSel[c.id] ?? c.proposed ?? ""; return (
               <tr key={c.id} style={aiTr}>
                 <td style={akgTd}><span style={akgMono}>{c.declared}</span></td>
-                <td style={akgTd}>{c.source||"Gateway"}</td>
                 <td style={akgTd}><span style={akgMono}>{c.principal}</span></td>
                 <td style={akgTd}>{c.env}</td>
                 <td style={akgTd}><span style={akgMono}>{c.gateway}</span></td>
@@ -32661,16 +32619,10 @@ const SgwConnectionDrawer = ({id, onClose, onToast})=>{
 };
 
 // ── Register an agent and bind one deployment to a workload identity.
-const AGENT_EAI_REGISTRY = [
-  {ns:"solix-eai", extId:"agt-1042", name:"Invoice Matching Agent", platform:"Custom · LangGraph", model:"GPT-4o", domain:"Finance", purpose:"Invoice three-way match", personalData:false,
-   description:"Matches supplier invoices to purchase orders and receipts.", depId:"inv-match-prod", env:"Production", version:"1.1.0"},
-  {ns:"solix-eai", extId:"agt-0977", name:"Claims Review Agent", platform:"Custom · LangGraph", model:"Claude Sonnet 5.5", domain:"Finance", purpose:"Insurance claim review", personalData:true,
-   description:"Reviews incoming insurance claims against policy terms.", depId:"claims-prod", env:"Production", version:"0.8.0"},
-];
 let _agentsVer = 0; const _agentsSubs = new Set();
 const agentsBump = () => { _agentsVer++; _agentsSubs.forEach(f=>f()); };
 const useAgentsVer = () => { const [,f] = useState(0); useEffect(()=>{ const s=()=>f(x=>x+1); _agentsSubs.add(s); return ()=>_agentsSubs.delete(s); },[]); return _agentsVer; };
-const AGENT_REG_SECTIONS = ["Source","Agent","Deployment","Workload binding","Review"];
+const AGENT_REG_SECTIONS = ["Agent","Deployment","Workload binding","Review"];
 const AGENT_PLATFORMS = ["Custom · LangGraph","Microsoft Copilot Studio","Amazon Bedrock Agents","Snowflake Cortex Agents","Databricks Mosaic AI","Google Vertex AI Agent Builder","Salesforce Agentforce"];
 const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
   const [cur, setCur] = useState(0);
@@ -32681,8 +32633,6 @@ const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
   const up = k => v => setD(x=>({...x,[k]:v}));
   const people = [...new Set(ASSETS.flatMap(a=>[...(a.owners||[]),...(a.stewards||[])]).filter(Boolean))].sort();
   const domains = [...new Set(ASSETS.map(a=>a.domain).filter(Boolean))].sort();
-  const pickEai = id => { const e = AGENT_EAI_REGISTRY.find(x=>x.extId===id); if(!e){ up("extId")(""); return; }
-    setD(x=>({...x, extId:id, name:e.name, description:e.description, platform:e.platform, model:e.model, domain:e.domain, purpose:e.purpose, personalData:e.personalData, depId:e.depId, env:e.env, version:e.version})); };
   const existing = d.name.trim() && ASSETS.find(a=>a.type==="AI Agent" && a.name.toLowerCase()===d.name.trim().toLowerCase());
   const conflict = d.subject.trim() && Object.entries(AGENT_DEPLOYMENTS).flatMap(([ag,ds])=>ds.map(x=>({...x,ag}))).find(x=>x.principal===d.subject.trim() && x.env===d.env && (x.binding==="verified"||x.binding==="pending"));
   const err = existing ? `${existing.name} is already registered · open it to add a deployment` : !d.name.trim() ? "Enter an agent name" : !d.owner ? "Select an owner"
@@ -32693,9 +32643,9 @@ const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
     const name = d.name.trim(), id = 8100 + ASSETS.length;
     AGENT_META[name] = {platform:d.platform, model:d.model||"—", identity:`Service principal · ${d.subject.trim()}`, gateway:AI_NATIVE_GW, firstSeen:"—",
       lastActive:"No gateway activity observed", purpose:{text:d.purpose||"—", personalData:d.personalData}, tools:[], uses:[],
-      registration:d.source==="eai"?{ns:"solix-eai", extId:d.extId}:{ns:"edg", extId:null}};
+      };
     AGENT_DEPLOYMENTS[name] = [{id:d.depId.trim(), env:d.env, region:d.region, version:d.version||"—", principal:d.subject.trim(), match:d.match, binding:"pending", ref, since:"2026-11-30", last:null, issuer:d.issuer, audience:d.audience}];
-    AGENT_REGISTRATION[name] = {source:d.source==="eai"?"Solix EAI":"Manual · EDG", extId:d.source==="eai"?d.extId:null, deps:d.source==="eai"?{[d.depId.trim()]:`dep-${(d.extId||"").replace("agt-","")}-${d.env.slice(0,4).toLowerCase()}`}:{}, registered:"2026-12-01", modified:"2026-12-01"};
+    AGENT_REGISTRATION[name] = {source:"Registered in EDG", by:"you", registered:"2026-12-01", modified:"2026-12-01"};
     const a = {id, name, type:"AI Agent", cert:"Draft", quality:0, usage:"", updated:"Just now", tier:2, rows:"—", size:"—", tags:[], service:"solixgateway", connectionLabel:"Solix AI Gateway",
       domain:d.domain, owner:d.owner, owners:[d.owner], steward:d.steward||d.owner, stewards:[d.steward||d.owner], db:`${AI_NATIVE_GW} · ${d.platform}`, description:d.description};
     ASSETS.push(a); agentsBump(); setDone(a);
@@ -32734,15 +32684,9 @@ const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
   return (
     <SgwRailDrawer title="Register agent" sections={AGENT_REG_SECTIONS} cur={cur} setCur={setCur} onClose={onClose}
       footer={<>{cur>0&&<Btn ghost onClick={()=>setCur(cur-1)}>Back</Btn>}<span style={{flex:1}}/><Btn ghost onClick={onClose}>Cancel</Btn>
-        {cur<4 ? <Btn variant="primary" onClick={()=>setCur(cur+1)}>Next</Btn>
+        {cur<3 ? <Btn variant="primary" onClick={()=>setCur(cur+1)}>Next</Btn>
                : <Btn variant="primary" disabled={!!err} title={err||undefined} onClick={register}>Register</Btn>}</>}>
       {cur===0&&<>
-        <SLField label="Source"><SLSelect value={d.source} onChange={e=>{ up("source")(e.target.value); if(e.target.value==="manual") up("extId")(""); }} options={[{v:"manual",l:"Manual entry"},{v:"eai",l:"Solix EAI registry"}]}/></SLField>
-        {d.source==="eai"&&<SLField label="EAI agent"><SLSelect value={d.extId} onChange={e=>pickEai(e.target.value)} placeholder="Select agent"
-          options={AGENT_EAI_REGISTRY.map(e=>({v:e.extId, l:`${e.name} · ${e.extId}${ASSETS.some(a=>a.type==="AI Agent"&&a.name===e.name)?" · in EDG":""}`}))}/></SLField>}
-        {existing&&<div style={{fontSize:11.5,color:T.amber}}>{existing.name} is already in EDG</div>}
-      </>}
-      {cur===1&&<>
         <SLField label="Name">{sgwIn(d.name, up("name"), "Invoice Matching Agent")}</SLField>
         <SLField label="Description"><textarea value={d.description} onChange={e=>up("description")(e.target.value)} rows={2} style={{...ctxFieldStyle(),resize:"vertical"}}/></SLField>
         <SgwGrid>
@@ -32755,14 +32699,14 @@ const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
         </SgwGrid>
         <div style={{display:"flex",alignItems:"center",gap:10,fontSize:12.5,color:T.textSub}}><Toggle on={d.personalData} onChange={()=>up("personalData")(!d.personalData)}/>Approved for personal data</div>
       </>}
-      {cur===2&&<SgwGrid>
+      {cur===1&&<SgwGrid>
         <SLField label="Deployment ID">{sgwIn(d.depId, up("depId"), "inv-match-prod", true)}</SLField>
         <SLField label="Environment"><SLSelect value={d.env} onChange={e=>up("env")(e.target.value)} options={["Production","Staging","UAT","Development"]}/></SLField>
         <SLField label="Region"><SLSelect value={d.region} onChange={e=>up("region")(e.target.value)} options={["us-east-1","us-west-2","eu-west-1"]}/></SLField>
         <SLField label="Version">{sgwIn(d.version, up("version"), "1.0.0", true)}</SLField>
         <SLField label="Gateway"><SLSelect value={AI_NATIVE_GW} onChange={()=>{}} options={[AI_NATIVE_GW]}/></SLField>
       </SgwGrid>}
-      {cur===3&&<>
+      {cur===2&&<>
         <SLField label="Issuer">{sgwIn(d.issuer, up("issuer"), "", true)}</SLField>
         <SgwGrid>
           <SLField label="Audience">{sgwIn(d.audience, up("audience"), "", true)}</SLField>
@@ -32775,8 +32719,8 @@ const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
           ["User on each call",d.match==="client"?"Read from the token subject and recorded separately":"None · the agent calls as itself"]]}/>
         {conflict&&<div style={{fontSize:11.5,color:T.rose}}>Conflict · {d.subject.trim()} is bound to {conflict.ag} in {conflict.env} ({conflict.ref})</div>}
       </>}
-      {cur===4&&<>
-        <DbtProps rows={[["Source",d.source==="eai"?`Solix EAI · ${d.extId}`:"Manual entry"],["Agent",d.name||"—"],["Owner",d.owner||"—"],["Domain",d.domain||"—"],
+      {cur===3&&<>
+        <DbtProps rows={[["Agent",d.name||"—"],["Owner",d.owner||"—"],["Domain",d.domain||"—"],
           ["Platform",`${d.platform}${d.model?` · ${d.model}`:""}`],["Deployment",`${d.depId||"—"} · ${d.env} · ${d.region}`],
           ["Workload identity",`${d.subject||"—"} · aud ${d.audience}`],["Identified by",AGENT_MATCH[d.match].l],["Binding",`${ref} · pending approval`],["Status","Draft"]]}/>
         {err&&<div style={{fontSize:11.5,color:T.rose,marginTop:10}}>{err}</div>}
@@ -56629,30 +56573,6 @@ const CONNECTOR_SCOPE = {
     discovery:{"Agents":4,"MCP servers":2,"MCP tools":4,"Assets used":7,"Decisions (7 days)":10848},
     caps:{},
   },
-  copilotstudio:{
-    objectTypes:["Agents","Actions","Knowledge sources","Owners"],
-    note:"Reads every agent in the selected Power Platform environments: model, actions, connectors, knowledge sources and owner. Instructions and conversations are never read.",
-    dims:[], auth:"Validating the app registration", authName:"Client secret", transport:"api",
-    discover:"Reading agents from Copilot Studio", discovery:{"Agents":3,"Actions":11,"Knowledge sources":4,"Not in EDG":1}, caps:{},
-  },
-  bedrockagents:{
-    objectTypes:["Agents","Aliases","Action groups","Knowledge bases"],
-    note:"Lists agents, their aliases (deployments), action groups and knowledge bases in the selected regions. Prompts and sessions are never read.",
-    dims:[], auth:"Assuming the IAM role", authName:"IAM role", transport:"api",
-    discover:"Listing Bedrock agents", discovery:{"Agents":1,"Aliases":2,"Action groups":3}, caps:{},
-  },
-  agentforce:{
-    objectTypes:["Agents","Topics","Actions"],
-    note:"Reads Agentforce agents, their topics and actions, and who owns them. Conversations are never read.",
-    dims:[], auth:"Validating the connected app", authName:"Client secret", transport:"api",
-    discover:"Reading Agentforce agents", discovery:{"Agents":0,"Topics":0,"Actions":0}, caps:{},
-  },
-  entraworkload:{
-    objectTypes:["Service principals","Managed identities"],
-    note:"Lists every workload identity so EDG can measure how many have a registered agent. Users and passwords are never read.",
-    dims:[], auth:"Validating the app registration", authName:"Client secret", transport:"api",
-    discover:"Listing workload identities", discovery:{"Workload identities":15,"Bound to an agent":9,"Not bound":6}, caps:{},
-  },
   aigateway:{
     objectTypes:["Agents","MCP servers","MCP tools","Data usage"],
     note:"Agents, MCP servers and tools are read from the gateway's registry. Which tables and views each agent uses comes from the agent's own configuration and from the gateway's traces. Only metadata is kept \u2014 never prompts, answers or rows.",
@@ -56973,14 +56893,9 @@ const scopeFor = (v) => CONNECTOR_SCOPE[connIdFrom(v)] || DEFAULT_CONNECTOR_SCOP
 const ADD_SERVICE_CONNECTORS = {
   AI: {
     color:"#c026d3", icon:"bot",
-    desc:"AI gateways, agent registries and workload identities. EDG catalogs the agents, MCP servers and tools, which tables and views the agents use, and how complete the inventory is. The Solix AI Gateway also enforces EDG policies on every call.",
+    desc:"The Solix AI Gateway. Agents send their LLM, MCP and A2A calls through it; EDG catalogs every agent, MCP server and tool from that traffic and enforces EDG policies on every call.",
     connectors:[
       {id:"solixgateway", name:"Solix AI Gateway", logo:"\u26e9\ufe0f", color:"#ee2424", desc:"Native · routes agents' LLM, MCP and A2A traffic under EDG policies"},
-      {id:"aigateway",  name:"AI Gateway",   logo:"\u26e9\ufe0f", color:"#334155", desc:"Third-party · agentgateway, Kong AI Gateway, Azure API Management, Databricks AI Gateway"},
-      {id:"copilotstudio", name:"Microsoft Copilot Studio", logo:"\u2726", color:"#0078d4", desc:"Agent registry · agents, models, actions and owners"},
-      {id:"bedrockagents", name:"Amazon Bedrock Agents",    logo:"\u2726", color:"#ff9900", desc:"Agent registry · agents, aliases, action groups and knowledge bases"},
-      {id:"agentforce",    name:"Salesforce Agentforce",    logo:"\u2726", color:"#00a1e0", desc:"Agent registry · agents, topics and actions"},
-      {id:"entraworkload", name:"Microsoft Entra ID · workload identities", logo:"\u2726", color:"#0078d4", desc:"Identity provider · every service principal and managed identity, for inventory coverage"},
     ],
   },
   Knowledge: {
@@ -57072,24 +56987,6 @@ const CONNECTOR_PREREQS = {
     "Each MCP server registered on the gateway, with the EDG connection it reads from.",
     "EDG keeps metadata only: agent, user, tool, asset and decision. Prompts, answers and rows are inspected in flight to mask and never stored.",
   ],
-  copilotstudio:[
-    "A Microsoft Entra ID app registration with read access to the Power Platform environments to scan.",
-    "Power Platform admin consent for the app, so it can list agents across environments.",
-    "EDG keeps metadata only: agent, model, actions, knowledge sources and owner.",
-  ],
-  bedrockagents:[
-    "An IAM role EDG can assume, with bedrock:ListAgents, GetAgent, ListAgentAliases and ListAgentActionGroups.",
-    "The regions where your agents run.",
-    "EDG keeps metadata only: agent, alias, action groups, knowledge bases and tags.",
-  ],
-  agentforce:[
-    "A Salesforce connected app with read access to agent metadata.",
-    "EDG keeps metadata only: agent, topics, actions and owner.",
-  ],
-  entraworkload:[
-    "A Microsoft Entra ID app registration with Application.Read.All.",
-    "EDG keeps metadata only: identity name, type, owner and creation date. Secrets and sign-in logs are never read.",
-  ],
   aigateway:[
     "A read-only token for the gateway's admin API, to list its agents, MCP servers and tools.",
     "Traces exported in OpenTelemetry GenAI format, or the gateway's own access log. Without traces EDG shows only what each agent is configured to use.",
@@ -57141,30 +57038,6 @@ const CONNECTOR_FIELDS = {
     {k:"failMode", grp:"scope",    l:"When unreachable",     type:"select", opts:["Block calls (fail closed)","Allow and log (fail open)"], help:"What the gateway does when it cannot reach EDG for a decision."},
     {k:"admission", grp:"scope",   l:"Only route agents approved in EDG", type:"toggle", val:true},
     {k:"quarantine", grp:"scope",  l:"Quarantine a tool when its schema changes", type:"toggle", val:true},
-  ],
-  copilotstudio:[
-    {k:"tenantId", grp:"conn",   l:"Tenant ID", ph:"72f988bf-86f1-41af-91ab-2d7cd011db47", type:"text", req:true},
-    {k:"envs", grp:"conn",       l:"Environments", ph:"Default, Production", type:"text", req:true, help:"Power Platform environments to scan."},
-    {k:"clientId", grp:"auth",   l:"Client ID", ph:"00000000-0000-0000-0000-000000000000", type:"text", req:true},
-    {k:"secret", grp:"auth",     l:"Client secret", ph:"\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022", type:"password", req:true, help:"Stored encrypted; never shown again after saving."},
-    {k:"window", grp:"scope",    l:"Sync", type:"select", opts:["Every 6 hours","Daily","Weekly"]},
-  ],
-  bedrockagents:[
-    {k:"roleArn", grp:"auth",    l:"IAM role ARN", ph:"arn:aws:iam::123456789012:role/edg-bedrock-read", type:"text", req:true},
-    {k:"externalId", grp:"auth", l:"External ID", ph:"edg-7f3a", type:"text"},
-    {k:"regions", grp:"conn",    l:"Regions", ph:"us-east-1, eu-west-1", type:"text", req:true},
-    {k:"window", grp:"scope",    l:"Sync", type:"select", opts:["Every 6 hours","Daily","Weekly"]},
-  ],
-  agentforce:[
-    {k:"instance", grp:"conn",   l:"Instance URL", ph:"https://jnj.my.salesforce.com", type:"text", req:true},
-    {k:"clientId", grp:"auth",   l:"Consumer key", ph:"3MVG9...", type:"text", req:true},
-    {k:"secret", grp:"auth",     l:"Consumer secret", ph:"\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022", type:"password", req:true},
-  ],
-  entraworkload:[
-    {k:"tenantId", grp:"conn",   l:"Tenant ID", ph:"72f988bf-86f1-41af-91ab-2d7cd011db47", type:"text", req:true},
-    {k:"clientId", grp:"auth",   l:"Client ID", ph:"00000000-0000-0000-0000-000000000000", type:"text", req:true},
-    {k:"secret", grp:"auth",     l:"Client secret", ph:"\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022", type:"password", req:true},
-    {k:"kinds", grp:"scope",     l:"Include", type:"select", opts:["Service principals and managed identities","Service principals only"]},
   ],
   aigateway:[
     {k:"vendor", grp:"conn",       l:"Gateway",              type:"select", req:true, opts:["agentgateway","Kong AI Gateway","Azure API Management","Databricks AI Gateway","Other (OpenTelemetry)"], help:"Any gateway that exports OpenTelemetry GenAI traces works through Other."},
