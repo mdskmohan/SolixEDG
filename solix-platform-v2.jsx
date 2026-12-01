@@ -53636,192 +53636,161 @@ const SLMetricDrawer = ({metric, metrics, entities, rels, vendor, gTerms, onClos
 
 // ── Publish. Runs the adapters and shows exactly what they produce.
 // ═══════════════════════════════════════════════════════════════════════════
-// PUBLISH — the one way a model leaves EDG. A left rail asks the three questions
-// in the order a person actually has them: where is this going, which connection,
-// and on what terms. The compiled text is shown underneath, because publishing
-// something you have not read is how a definition quietly changes meaning.
+// PUBLISH — the one way a model leaves EDG. Same shell as the Data Contract and
+// Policy editors: header, section rail, Back on the left of the footer.
+// Configure = source, connection, criteria. Review = exactly what gets written.
+// EDG opens a change set; it never writes into a platform directly.
 // ═══════════════════════════════════════════════════════════════════════════
 const SL_PUB_MODES = [
-  {v:"replace", l:"Create or replace",
-   d:"Writes the definition whether or not one is already there. Use this for a model EDG owns."},
-  {v:"create",  l:"Create only",
-   d:"Stops if something of the same name already exists on the platform, so nothing of theirs is overwritten."},
+  {v:"replace", l:"Create or replace", d:"Writes the definition whether or not one already exists"},
+  {v:"create",  l:"Create only",       d:"Stops if a definition with the same name already exists"},
 ];
+// Sources EDG can publish into: a ready adapter, and not the open-format file itself.
+const slPublishSources = () => SL_PLAT_LIST.filter(p=>p.adapter==="ready" && p.family!=="interchange");
 
 const SLPublishDrawer = ({open, onClose, mdl, ents, rels, mets, dims, facts, onPublish, onToast}) => {
-  // Only a platform this model is actually meant for, and only one EDG can write.
-  const targets = (mdl && mdl.targets || [])
-    .filter(t => t!=="ossie" && (SL_PLATFORMS[t]||{}).adapter==="ready");
+  const sources = slPublishSources();
+  const [step, setStep] = useState(1);
+  const [plat, setPlat] = useState("");
+  const [conn, setConn] = useState("");
+  const [mode, setMode] = useState("replace");
 
-  const [plat,  setPlat]  = useState(null);
-  const [conn,  setConn]  = useState("");
-  const [mode,  setMode]  = useState("replace");
-  const [gov,   setGov]   = useState(true);
-  const [block, setBlock] = useState(false);
-
-  useEffect(()=>{ if(open){ setPlat(targets[0] || "__file"); setMode("replace"); setGov(true); setBlock(false); } },[open]);
-  // Default to the connection this platform's definitions already live in.
-  useEffect(()=>{ if(plat && plat!=="__file") setConn(slConnectionsFor(plat)[0] || ""); },[plat]);
+  useEffect(()=>{ if(open){
+    const first = ((mdl&&mdl.targets)||[]).find(t=>sources.some(s=>s.k===t)) || "";
+    setStep(1); setPlat(first); setMode("replace");
+  } },[open]);
+  useEffect(()=>{ setConn(plat ? (slConnectionsFor(plat)[0] || "") : ""); },[plat]);
 
   if(!open || !mdl) return null;
 
-  const isFile  = plat==="__file" || !plat;
-  const files   = slBuildArtifacts(isFile ? "ossie" : plat, {mdl, ents, rels, mets, dims, facts});
-  const conns   = isFile ? [] : slConnectionsFor(plat);
-  const warns   = isFile ? [] : mets.map(m=>({m, r:slCompilability(m, plat, rels)})).filter(x=>x.r.level!=="full");
-  const stopped = block && warns.length>0;
-  const ready   = !isFile && !!conn && !stopped;
+  const P      = plat ? SL_PLATFORMS[plat] : null;
+  const conns  = plat ? slConnectionsFor(plat) : [];
+  const files  = plat ? slBuildArtifacts(plat, {mdl, ents, rels, mets, dims, facts}) : [];
+  const warns  = plat ? mets.map(m=>({m, r:slCompilability(m, plat, rels)})).filter(x=>x.r.level!=="full") : [];
+  const problem = !plat ? "Select a source"
+                : !conns.length ? `No ${P.label} connection`
+                : !conn ? "Select a connection"
+                : !mets.length ? "Add a metric first" : null;
+  const configured = !problem;
+  const steps = [{label:"Configure", required:true}, {label:"Review"}];
+  const go = (n) => { if(n>1 && !configured){ onToast && onToast(problem,"error"); return; } setStep(n); };
 
-  const Row = ({k, label, sub, dot}) => (
-    <button onClick={()=>setPlat(k)}
-      style={{width:"100%",textAlign:"left",display:"flex",alignItems:"center",gap:9,padding:"9px 11px",borderRadius:8,
-        border:`1px solid ${plat===k?T.accent+"55":"transparent"}`,cursor:"pointer",marginBottom:3,
-        background:plat===k?T.bgSurface:"transparent",fontFamily:"inherit"}}>
-      <span style={{width:7,height:7,borderRadius:"50%",flexShrink:0,background:dot||T.textMuted}}/>
-      <span style={{flex:1,minWidth:0}}>
-        <span style={{display:"block",fontSize:12.5,fontWeight:plat===k?700:600,color:T.text}}>{label}</span>
-        <span style={{display:"block",fontSize:10.5,color:T.textMuted,marginTop:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{sub}</span>
-      </span>
-    </button>
-  );
+  const lbl = {display:"block",fontSize:11.5,fontWeight:600,color:T.textSub,marginBottom:6};
+  const req = <span style={{color:T.rose}}> *</span>;
+  const kv  = (k, v) => (
+    <div style={{display:"flex",gap:12,padding:"9px 0",borderBottom:`1px solid ${T.border}`,fontSize:12.5}}>
+      <span style={{width:150,flexShrink:0,color:T.textMuted}}>{k}</span>
+      <span style={{flex:1,color:T.text,fontWeight:600}}>{v}</span>
+    </div>);
+
+  const configure = (
+    <div style={{maxWidth:560}}>
+      <div style={{marginBottom:18}}>
+        <label style={lbl}>Source{req}</label>
+        <SLSelect value={plat} onChange={e=>setPlat(e.target.value)} placeholder="Select a source"
+          options={sources.map(s=>({v:s.k, l:s.label}))}/>
+      </div>
+
+      <div style={{marginBottom:18}}>
+        <label style={lbl}>Connection{req}</label>
+        {plat && !conns.length
+          ? <div style={{padding:"10px 12px",background:T.amberDim,border:`1px solid ${T.amber}35`,borderRadius:8,fontSize:12,color:T.textSub}}>
+              No {P.label} connection · add one in Connections</div>
+          : <SLSelect value={conn} onChange={e=>setConn(e.target.value)} placeholder={plat?"Select a connection":"Select a source first"}
+              options={conns.map(c=>({v:c,l:c}))}/>}
+      </div>
+
+      <div style={{marginBottom:18}}>
+        <label style={lbl}>Criteria{req}</label>
+        {SL_PUB_MODES.map(o=>{ const on = mode===o.v; return (
+          <button key={o.v} onClick={()=>setMode(o.v)}
+            style={{width:"100%",textAlign:"left",display:"flex",gap:10,alignItems:"flex-start",padding:"10px 12px",marginBottom:7,
+              borderRadius:8,cursor:"pointer",fontFamily:"inherit",background:on?T.bgSurface:"transparent",
+              border:`1px solid ${on?T.accent+"55":T.border}`}}>
+            <span style={{width:13,height:13,borderRadius:"50%",marginTop:1,flexShrink:0,border:`1px solid ${on?T.accent:T.border}`,
+              background:on?T.accent:"transparent",boxShadow:on?`inset 0 0 0 2.5px ${T.bgSurface}`:"none"}}/>
+            <span>
+              <span style={{display:"block",fontSize:12.5,fontWeight:600,color:T.text}}>{o.l}</span>
+              <span style={{display:"block",fontSize:11,color:T.textMuted,marginTop:2}}>{o.d}</span>
+            </span>
+          </button>); })}
+      </div>
+    </div>);
+
+  const review = (
+    <div>
+      <div style={{maxWidth:620,marginBottom:20}}>
+        {kv("Model", mdl.name)}
+        {kv("Source", P ? `${P.label} · ${P.artifact}` : "—")}
+        {kv("Connection", conn || "—")}
+        {kv("Criteria", (SL_PUB_MODES.find(o=>o.v===mode)||{}).l)}
+        {kv("Metrics", mets.length)}
+      </div>
+
+      {warns.length>0 && <div style={{marginBottom:18,padding:"11px 13px",background:T.amberDim,border:`1px solid ${T.amber}35`,borderRadius:9}}>
+        <div style={{fontSize:11.5,fontWeight:700,color:T.amber,marginBottom:6}}>{warns.length} metric{warns.length===1?"":"s"} partly supported on {P.label}</div>
+        {warns.map(w=>{ const L = SL_LEVELS[w.r.level];
+          return <div key={w.m.id} style={{display:"flex",gap:8,alignItems:"flex-start",marginTop:4}}>
+            <span style={{fontSize:10,fontWeight:600,padding:"1px 6px",borderRadius:4,background:L.bg,color:L.c,border:`1px solid ${L.c}33`,whiteSpace:"nowrap",flexShrink:0}}>{L.l}</span>
+            <span style={{fontSize:11,color:T.textSub,lineHeight:1.55}}><b style={{color:T.text}}>{w.m.name}</b> — {w.r.notes[0]}</span>
+          </div>; })}
+      </div>}
+
+      <SH title={`What gets written · ${files.length} file${files.length===1?"":"s"}`}/>
+      {files.map(f=>(
+        <div key={f.path} style={{marginBottom:14}}>
+          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:6}}>
+            <span style={{fontSize:11.5,fontWeight:700,color:T.text,fontFamily:"ui-monospace,monospace"}}>{f.path}</span>
+            <span style={{fontSize:10,fontWeight:600,padding:"1px 6px",borderRadius:4,background:T.bgElevated,color:T.textMuted,border:`1px solid ${T.border}`}}>{f.lang}</span>
+            <span style={{fontSize:10.5,color:T.textMuted}}>{f.body.split("\n").length} lines</span>
+          </div>
+          <pre style={{margin:0,fontFamily:"ui-monospace,monospace",fontSize:11,lineHeight:1.6,color:T.textSub,
+            background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:10,padding:"14px 16px",overflowX:"auto",whiteSpace:"pre"}}>{f.body}</pre>
+        </div>))}
+    </div>);
+
+  const btn = (label, onClick, primary, disabled) => (
+    <button onClick={()=>!disabled&&onClick()} disabled={disabled}
+      style={{padding:primary?"7px 22px":"7px 16px",borderRadius:7,fontSize:12,fontWeight:primary?700:500,cursor:disabled?"not-allowed":"pointer",
+        background:primary?(disabled?T.bgElevated:T.accent):"transparent",border:`1px solid ${primary?(disabled?T.border:T.accent):T.border}`,
+        color:primary?(disabled?T.textMuted:"#fff"):T.textSub}}>{label}</button>);
 
   return (
-    <div style={{position:"fixed",inset:0,zIndex:1000,background:"rgba(0,0,0,.45)"}} onClick={onClose}>
-      <div className="slideInRight" onClick={e=>e.stopPropagation()}
-        style={{position:"absolute",top:0,right:0,bottom:0,width:1020,maxWidth:"97vw",background:T.bgSurface,borderLeft:`1px solid ${T.border}`,display:"flex",flexDirection:"column",boxShadow:"-24px 0 64px rgba(0,0,0,.3)"}}>
-
-        <div style={{flexShrink:0,padding:"16px 22px",borderBottom:`1px solid ${T.border}`,display:"flex",alignItems:"center",justifyContent:"space-between"}}>
-          <div>
-            <div style={{fontSize:14.5,fontWeight:700,color:T.text}}>Publish {mdl.name}</div>
-            <div style={{fontSize:11.5,color:T.textMuted,marginTop:2}}>Choose where it goes and on what terms. EDG opens a change set for review — it never writes to a platform directly.</div>
+    <>
+      <div onClick={onClose} style={{position:"fixed",inset:0,background:"rgba(0,0,0,.4)",zIndex:1200}}/>
+      <div className="slideInRight" style={{position:"fixed",right:0,top:0,height:"100vh",width:940,maxWidth:"96vw",background:T.bgSurface,borderLeft:`1px solid ${T.border}`,zIndex:1201,display:"flex",flexDirection:"column",boxShadow:"-16px 0 48px rgba(0,0,0,.2)"}}>
+        <div style={{padding:"14px 22px",borderBottom:`1px solid ${T.border}`,flexShrink:0,display:"flex",justifyContent:"space-between",alignItems:"center",background:T.bgElevated}}>
+          <div style={{display:"flex",alignItems:"center",gap:10}}>
+            <div style={{width:30,height:30,borderRadius:7,background:T.accentDim,display:"flex",alignItems:"center",justifyContent:"center",color:T.accent}}>{Ic.branches(14)}</div>
+            <div><div style={{fontSize:14.5,fontWeight:700,color:T.text}}>Publish {mdl.name}</div>
+              <div style={{fontSize:11.5,color:T.textMuted,marginTop:2}}>Step {step} of 2 · {steps[step-1].label}</div></div>
           </div>
-          <button onClick={onClose} style={{background:"transparent",border:"none",color:T.textMuted,cursor:"pointer",display:"flex"}}>{Ic.x(15)}</button>
+          <button onClick={onClose} style={{width:30,height:30,borderRadius:8,background:T.bgHover,border:`1px solid ${T.border}`,color:T.textMuted,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{Ic.x(12)}</button>
         </div>
-
         <div style={{flex:1,display:"flex",minHeight:0}}>
-
-          {/* ── the three questions, in order ── */}
-          <div style={{width:252,flexShrink:0,borderRight:`1px solid ${T.border}`,background:T.bgElevated,overflowY:"auto",padding:"14px 11px"}}>
-            <div style={{fontSize:10,fontWeight:700,color:T.textMuted,letterSpacing:.6,padding:"0 4px 7px"}}>WHERE TO PUBLISH</div>
-            {targets.length===0
-              ? <div style={{fontSize:11.5,color:T.textMuted,lineHeight:1.6,padding:"4px 5px 10px"}}>
-                  This model has no publish targets. Add one with <b style={{color:T.textSub}}>Edit details</b> on the model header.
-                </div>
-              : targets.map(t=>{
-                  const n = slConnectionsFor(t).length;
-                  return <Row key={t} k={t} label={SL_PLATFORMS[t].label} dot={SL_SYS_COLOUR[t]}
-                              sub={n ? `${n} connection${n===1?"":"s"}` : "No connection yet"}/>;
-                })}
-
-            <div style={{height:1,background:T.border,margin:"12px 4px"}}/>
-            <div style={{fontSize:10,fontWeight:700,color:T.textMuted,letterSpacing:.6,padding:"0 4px 7px"}}>THE MODEL ITSELF</div>
-            <Row k="__file" label="Open-format file" sub="What everything else compiles from" dot={T.violet}/>
+          <div style={{width:212,flexShrink:0,borderRight:`1px solid ${T.border}`,overflowY:"auto",padding:"14px 10px",display:"flex",flexDirection:"column",gap:3,background:T.bg}}>
+            {steps.map((s,i)=>{ const n=i+1, on=step===n, ok=n===1?configured:false;
+              return (
+              <button key={s.label} onClick={()=>go(n)} style={{display:"flex",alignItems:"center",gap:9,width:"100%",padding:"9px 11px",borderRadius:8,background:on?T.bgSurface:"transparent",border:`1px solid ${on?T.border:"transparent"}`,color:on?T.text:T.textSub,fontSize:12.5,fontWeight:on?600:500,cursor:"pointer",textAlign:"left",boxShadow:on?"0 1px 3px rgba(0,0,0,.06)":"none"}}>
+                <span style={{width:8,height:8,borderRadius:"50%",flexShrink:0,background:ok?T.accent:T.borderLight}}/><span style={{flex:1}}>{s.label}</span>
+                {s.required&&!ok&&<span style={{fontSize:13,color:T.textMuted,lineHeight:1}}>*</span>}
+              </button>); })}
           </div>
-
-          {/* ── what that choice means ── */}
-          <div style={{flex:1,overflowY:"auto",padding:"18px 22px",minWidth:0}}>
-
-            {isFile ? <>
-              <SH title="The model file"
-                  sub="The open-format document EDG stores. Every platform output is compiled from exactly this, which is why adding a platform never changes the model."/>
-              <div style={{padding:"11px 13px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:9,fontSize:11.5,color:T.textSub,lineHeight:1.6,marginBottom:18}}>
-                This is not a destination — the file already lives in EDG. Pick a platform on the left to publish into it.
-              </div>
-            </> : <>
-              <SH title="Connection"
-                  sub={`Which ${SL_PLATFORMS[plat].label} the change set is written against. Only connections EDG already has are offered.`}/>
-              {conns.length===0
-                ? <div style={{padding:"11px 13px",background:T.amberDim,border:`1px solid ${T.amber}35`,borderRadius:9,fontSize:11.5,color:T.textSub,lineHeight:1.6,marginBottom:18}}>
-                    EDG has no {SL_PLATFORMS[plat].label} connection yet. Add one under Connections and it will appear here.
-                  </div>
-                : <div style={{maxWidth:360,marginBottom:18}}>
-                    <SLSelect value={conn} onChange={e=>setConn(e.target.value)} placeholder="Pick a connection"
-                      options={conns.map(c=>({v:c,l:c}))}/>
-                  </div>}
-
-              <SH title="How to publish" sub={`Compiles to ${SL_PLATFORMS[plat].artifact}.`}/>
-              <div style={{marginBottom:18}}>
-                {SL_PUB_MODES.map(o=>(
-                  <button key={o.v} onClick={()=>setMode(o.v)}
-                    style={{width:"100%",textAlign:"left",display:"flex",gap:10,alignItems:"flex-start",padding:"11px 13px",marginBottom:7,
-                      borderRadius:9,cursor:"pointer",fontFamily:"inherit",
-                      background:mode===o.v?T.bgSurface:"transparent",
-                      border:`1px solid ${mode===o.v?T.accent+"55":T.border}`}}>
-                    <span style={{width:13,height:13,borderRadius:"50%",marginTop:1,flexShrink:0,
-                      border:`1px solid ${mode===o.v?T.accent:T.border}`,
-                      background:mode===o.v?T.accent:"transparent",boxShadow:mode===o.v?`inset 0 0 0 2.5px ${T.bgSurface}`:"none"}}/>
-                    <span>
-                      <span style={{display:"block",fontSize:12.5,fontWeight:600,color:T.text}}>{o.l}</span>
-                      <span style={{display:"block",fontSize:11,color:T.textMuted,marginTop:2,lineHeight:1.55}}>{o.d}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              <SH title="Options"/>
-              <div style={{marginBottom:18}}>
-                {[[gov, setGov, "Carry the governance metadata",
-                   `Owner, descriptions and approval state travel with the definition — ${SL_PLATFORMS[plat].caps.governanceCarry}.`],
-                  [block, setBlock, "Stop if a metric would lose meaning",
-                   "Refuses the publish while anything is flagged below, instead of quietly shipping a weaker definition."]
-                 ].map(([val, set, l, d], i)=>(
-                  <button key={i} onClick={()=>set(!val)}
-                    style={{width:"100%",textAlign:"left",display:"flex",gap:10,alignItems:"flex-start",padding:"10px 13px",marginBottom:7,
-                      borderRadius:9,cursor:"pointer",fontFamily:"inherit",background:"transparent",border:`1px solid ${T.border}`}}>
-                    <span style={{width:14,height:14,borderRadius:4,marginTop:1,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",
-                      border:`1px solid ${val?T.accent:T.border}`,background:val?T.accent:"transparent",color:"#fff",fontSize:10,fontWeight:700}}>{val?"✓":""}</span>
-                    <span>
-                      <span style={{display:"block",fontSize:12.5,fontWeight:600,color:T.text}}>{l}</span>
-                      <span style={{display:"block",fontSize:11,color:T.textMuted,marginTop:2,lineHeight:1.55}}>{d}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              {warns.length>0 && <div style={{marginBottom:18,padding:"11px 13px",background:T.amberDim,border:`1px solid ${T.amber}35`,borderRadius:9}}>
-                <div style={{fontSize:11.5,fontWeight:700,color:T.amber,marginBottom:6}}>{warns.length} metric{warns.length===1?"":"s"} lose something on {SL_PLATFORMS[plat].label}</div>
-                {warns.map(w=>{
-                  const L = SL_LEVELS[w.r.level];
-                  return <div key={w.m.id} style={{display:"flex",gap:8,alignItems:"flex-start",marginTop:4}}>
-                    <span style={{fontSize:10,fontWeight:600,padding:"1px 6px",borderRadius:4,background:L.bg,color:L.c,border:`1px solid ${L.c}33`,whiteSpace:"nowrap",flexShrink:0}}>{L.l}</span>
-                    <span style={{fontSize:11,color:T.textSub,lineHeight:1.55}}><b style={{color:T.text}}>{w.m.name}</b> — {w.r.notes[0]}</span>
-                  </div>;
-                })}
-              </div>}
-            </>}
-
-            <SH title={isFile?"The file":"What gets written"}
-                sub={isFile?undefined:"The exact text that goes into the change set."}/>
-            {files.map(f=>(
-              <div key={f.path} style={{marginBottom:14}}>
-                <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:6}}>
-                  <span style={{fontSize:11.5,fontWeight:700,color:T.text,fontFamily:"ui-monospace,monospace"}}>{f.path}</span>
-                  <span style={{fontSize:10,fontWeight:600,padding:"1px 6px",borderRadius:4,background:T.bgElevated,color:T.textMuted,border:`1px solid ${T.border}`}}>{f.lang}</span>
-                  <span style={{fontSize:10.5,color:T.textMuted}}>{f.body.split("\n").length} lines</span>
-                </div>
-                <pre style={{margin:0,fontFamily:"ui-monospace,monospace",fontSize:11,lineHeight:1.6,color:T.textSub,
-                  background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:10,padding:"14px 16px",overflowX:"auto",whiteSpace:"pre"}}>{f.body}</pre>
-              </div>
-            ))}
-          </div>
+          <div style={{flex:1,overflowY:"auto",minHeight:0,padding:"22px 26px"}}>{step===1 ? configure : review}</div>
         </div>
-
-        <div style={{flexShrink:0,padding:"13px 22px",borderTop:`1px solid ${T.border}`,display:"flex",alignItems:"center",justifyContent:"space-between",background:T.bg}}>
-          <span style={{fontSize:11.5,color:T.textMuted}}>
-            {isFile    ? "Pick a platform on the left to publish."
-             : stopped ? "Held back — a metric would lose meaning and you asked EDG to stop."
-             : !conn   ? "Pick a connection first."
-             : `Opens a change set against ${conn}. Nothing is written to ${SL_PLATFORMS[plat].label} until it is approved.`}
-          </span>
-          <div style={{display:"flex",gap:9}}>
-            <Btn ghost onClick={onClose}>Cancel</Btn>
-            <Btn variant="primary" disabled={!ready} onClick={()=>onPublish(plat, files, {connection:conn, mode, governance:gov})}>
-              {isFile ? "Publish" : `Publish to ${SL_PLATFORMS[plat].label}`}
-            </Btn>
+        <div style={{padding:"13px 22px",borderTop:`1px solid ${T.border}`,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0,background:T.bgBase||T.bg}}>
+          <button onClick={()=>setStep(1)} disabled={step===1}
+            style={{padding:"7px 18px",borderRadius:7,background:"transparent",border:`1px solid ${T.border}`,color:step===1?T.textMuted:T.textSub,fontSize:12,fontWeight:500,cursor:step===1?"not-allowed":"pointer",opacity:step===1?.4:1}}>← Back</button>
+          <div style={{display:"flex",gap:8,alignItems:"center"}}>
+            {problem && <span style={{fontSize:11.5,color:T.textMuted,marginRight:4}}>{problem}</span>}
+            {btn("Cancel", onClose)}
+            {step===1
+              ? btn("Continue →", ()=>go(2), true, !configured)
+              : btn(`Publish to ${P?P.label:""}`, ()=>onPublish(plat, files, {connection:conn, mode, governance:true}), true, !configured)}
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 };
 
@@ -54788,7 +54757,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
   const [pullResult,  setPullResult]  = useState(null);
   const [yamlResult,  setYamlResult]  = useState(null);
   const [outPlat,     setOutPlat]     = useState("ossie");
-  const [cfgView,     setCfgView]     = useState("view");   // Configuration: "view" | "sync"
+
   const [cfgFile,     setCfgFile]     = useState("");
   const [syncSrc,     setSyncSrc]     = useState("");
   const [pullShow,    setPullShow]    = useState(false);
@@ -54897,7 +54866,8 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
     const o = opts || {};
     const cs = {id:"cs_"+Date.now(), plat, files:files.length, connection:o.connection||"", mode:o.mode||"replace",
                 governance:o.governance!==false, at:new Date().toISOString().slice(0,16).replace("T"," "), status:"Open for review"};
-    patchModel({lastPublished:new Date().toISOString().slice(0,10), changeSets:[cs, ...((mdl.changeSets)||[])]});
+    patchModel({lastPublished:new Date().toISOString().slice(0,10), changeSets:[cs, ...((mdl.changeSets)||[])],
+                targets:[...new Set([...(mdl.targets||[]), plat])]});
     setPubOpen(false);
     onToast && onToast(`Change set opened for ${SL_PLATFORMS[plat].label}${o.connection?` · ${o.connection}`:""} · ${files.length} file${files.length===1?"":"s"}`,"success");
   };
@@ -55088,27 +55058,6 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
                 a.href = URL.createObjectURL(new Blob([text],{type:"text/plain"})); a.download = String(file.path).split("/").pop(); a.click(); };
               const copy = async () => { try { await navigator.clipboard.writeText(text); onToast&&onToast("Copied","success"); } catch(e){ onToast&&onToast("Copy failed","error"); } };
               const pubTargets = (mdl.targets||[]).filter(t=>t!=="ossie" && (SL_PLATFORMS[t]||{}).adapter==="ready");
-              const sources = SL_PLAT_LIST.filter(p=>p.adapter!=="none" && p.family!=="interchange" && slConnectionsFor(p.k).length)
-                .map(p=>({v:p.k, l:`${p.label} · ${(sync.connections||{})[p.k] || slConnectionsFor(p.k)[0]}`}));
-              const src = syncSrc || (sources[0]||{}).v || "upload";
-              const compare = (t) => setPullResult(slReadOssie(t, {mdl, ents:mEnts, rels:mRels, dims:mDims, facts:mFacts, metrics:mMetrics}));
-              const read = () => {
-                if(src==="upload"){ document.getElementById("sl-ossie-upload").click(); return; }
-                if(src==="paste"){ compare(pullText); return; }
-                const t = slVendorOssie(src, ctx, vendor); setPullText(t); compare(t);
-              };
-              const accept = () => {
-                setStore(prev=>({...prev,
-                  models:  prev.models.map(m=>m.id===selMdl?{...m,...pullResult.modelPatch, lastSynced:{src, at:new Date().toISOString().slice(0,16).replace("T"," ")}}:m),
-                  entities:prev.entities.map(e=>pullResult.ents.find(x=>x.id===e.id)||e),
-                  rels:    prev.rels.map(r=>pullResult.rels.find(x=>x.id===r.id)||r),
-                  dims:    prev.dims.map(d=>pullResult.dims.find(x=>x.id===d.id)||d),
-                  facts:   prev.facts.map(x=>pullResult.facts.find(y=>y.id===x.id)||x),
-                  metrics: prev.metrics.map(m=>pullResult.metrics.find(x=>x.id===m.id)||m),
-                }));
-                onToast && onToast(`${pullResult.changes.length} change${pullResult.changes.length===1?"":"s"} synced into ${mdl.name}`,"success");
-                setPullResult(null); setPullText(""); setPullShow(false);
-              };
               const Mono = {width:"100%",boxSizing:"border-box",fontFamily:"ui-monospace,monospace",fontSize:11.5,lineHeight:1.65,color:T.text,
                 background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:10,padding:"14px 16px",outline:"none",resize:"vertical"};
               const lbl = (t) => <div style={{fontSize:11,fontWeight:600,color:T.textMuted,marginBottom:5}}>{t}</div>;
@@ -55121,11 +55070,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
               const plural = (n, w) => `${n} ${w}${n===1?"":"s"}`;
               return (
                 <div style={{maxWidth:960}}>
-                  <div style={{marginBottom:14}}>
-                    <SegTabs tabs={[{key:"view",label:"View & export"},{key:"sync",label:"Reverse sync"}]} active={cfgView} onChange={setCfgView}/>
-                  </div>
-
-                  {cfgView==="view" && <>
+                  {<>
                     <Card2 style={{marginBottom:16}}><div style={{padding:"14px 16px"}}>
                       <div style={{display:"flex",alignItems:"flex-end",gap:10,flexWrap:"wrap",marginBottom:12}}>
                         <div style={{width:300}}>{lbl("Format")}
@@ -55171,48 +55116,6 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
                           <span style={{fontWeight:600,color:g.level==="blocked"?T.rose:T.amber}}>{g.level==="blocked"?"Blocked":"Check"}</span>, g.why]}))}/>
                     </div></Card2>}
                   </>}
-
-                  {cfgView==="sync" && <Card2><div style={{padding:"14px 16px"}}>
-                    <div style={{display:"flex",alignItems:"flex-end",gap:10,flexWrap:"wrap",marginBottom:12}}>
-                      <div style={{width:340}}>{lbl("Source")}
-                        <SLSelect value={src} onChange={e=>{ setSyncSrc(e.target.value); setPullResult(null); setPullText(""); setPullShow(false); }}
-                          options={[...sources, {v:"upload", l:"Upload a file"}, {v:"paste", l:"Paste a file"}]}/></div>
-                      <Btn variant="primary" onClick={read} disabled={src==="paste" && !pullText.trim()}>
-                        {src==="upload"?"Choose file":src==="paste"?"Compare":"Read from source"}</Btn>
-                      <input id="sl-ossie-upload" type="file" accept=".yaml,.yml,.json,.txt" style={{display:"none"}}
-                        onChange={e=>{
-                          const f = e.target.files && e.target.files[0]; if(!f) return;
-                          const reader = new FileReader();
-                          reader.onload = () => { const t = String(reader.result||""); setPullText(t); compare(t); };
-                          reader.onerror = () => onToast && onToast("Could not read that file","error");
-                          reader.readAsText(f); e.target.value = "";
-                        }}/>
-                      <span style={{flex:1}}/>
-                      <span style={{fontSize:11,color:T.textMuted}}>Last synced</span>
-                      <span style={{fontSize:11.5,color:T.text,fontWeight:600}}>{mdl.lastSynced ? `${mdl.lastSynced.at} · ${(SL_PLATFORMS[mdl.lastSynced.src]||{}).label||"File"}` : "—"}</span>
-                    </div>
-
-                    {(pullShow || src==="paste") && <textarea value={pullText} onChange={e=>{ setPullText(e.target.value); setPullResult(null); }} spellCheck={false}
-                      readOnly={src!=="paste"} placeholder={`Apache Ossie ${OSSIE_VERSION} file`} style={{...Mono, minHeight:220, marginBottom:4}}/>}
-
-                    {!pullResult && src!=="paste" && <div style={{padding:"28px 0",textAlign:"center",fontSize:12.5,color:T.textMuted,border:`1px dashed ${T.border}`,borderRadius:10}}>
-                      Nothing read yet</div>}
-
-                    {pullResult && <>
-                      {!pullResult.ok
-                        ? result(pullResult, "", `Not a valid model file · ${plural(pullResult.errors.length,"problem")}`)
-                        : pullResult.changes.length===0
-                          ? <div style={{padding:"14px",fontSize:12.5,color:T.green,fontWeight:600,background:"rgba(22,163,74,.07)",border:`1px solid ${T.green}35`,borderRadius:9}}>In sync · no changes</div>
-                          : <OntTable cols={[{l:"#",w:".15fr"},{l:`Incoming changes · ${pullResult.changes.length}`,w:"3fr"}]}
-                              rows={pullResult.changes.map((c,i)=>({key:i, cells:[<span style={{color:T.textMuted}}>{i+1}</span>, c]}))}/>}
-                      <div style={{display:"flex",alignItems:"center",gap:10,marginTop:12}}>
-                        {pullResult.ok && pullResult.changes.length>0 && <Btn variant="primary" onClick={accept}>Accept {plural(pullResult.changes.length,"change")}</Btn>}
-                        <Btn ghost onClick={()=>{ setPullResult(null); if(src!=="paste") setPullText(""); setPullShow(false); }}>Discard</Btn>
-                        <span style={{flex:1}}/>
-                        {src!=="paste" && pullText && <Btn small ghost onClick={()=>setPullShow(v=>!v)}>{pullShow?"Hide source file":"Show source file"}</Btn>}
-                      </div>
-                    </>}
-                  </div></Card2>}
                 </div>
               );
             })()}
