@@ -1865,7 +1865,7 @@ const AGENT_META = {
       {asset:"dim_products",     configured:false, observed:_obs(388,"3h ago"),      via:"snowflake.run_sql"},
       {asset:"customers",        configured:false, observed:_obs(142,"1d ago"),      via:"snowflake.run_sql"},
     ]},
-  "HR Helpdesk Agent":{platform:"Microsoft Copilot Studio", model:"GPT-4o", identity:"Service principal · svc-hr-helpdesk",
+  "HR Helpdesk Agent":{platform:"Custom · LangGraph", model:"GPT-4o", identity:"Service principal · svc-hr-helpdesk",
     gateway:AI_NATIVE_GW, firstSeen:"2026-09-22", lastActive:"4 min ago",
     purpose:{text:"Employee self-service", personalData:true},
     decisions7d:{allowed:3693, masked:0, blocked:212},
@@ -1896,7 +1896,7 @@ const AGENT_META = {
       {asset:"transactions", configured:false, observed:_obs(1120,"6h ago"), via:"snowflake.run_sql"},
       {asset:"orders",       configured:false, observed:_obs(430,"6h ago"),  via:"snowflake.run_sql"},
     ]},
-  "Support Triage Agent":{platform:"Microsoft Copilot Studio", model:"GPT-4o", identity:"Delegated · end user",
+  "Support Triage Agent":{platform:"Custom · LangGraph", model:"GPT-4o", identity:"Delegated · end user",
     gateway:AI_NATIVE_GW, firstSeen:"2026-11-20", lastActive:"20 min ago · refused",
     purpose:{text:"Support ticket routing", personalData:false},
     decisions7d:{allowed:0, masked:0, blocked:14},
@@ -1982,12 +1982,10 @@ const AGENT_REGISTRATION = {
 // ── What the gateway can see for each kind of agent platform, and where its token comes from.
 const AGENT_PLATFORM_INFO = {
   "Custom · LangGraph":           {token:"Kubernetes service account or cloud workload identity, exchanged for a token from your identity provider", llm:"seen",   mcp:"seen",    a2a:"seen", other:"—"},
-  "Microsoft Copilot Studio":     {token:"Microsoft Entra ID app registration or managed identity", llm:"inside", mcp:"seen",    a2a:"na",   other:"Copilot Studio registry"},
   "Amazon Bedrock Agents":        {token:"IAM role federated to your identity provider",            llm:"inside", mcp:"partial", a2a:"na",   other:"Bedrock agent registry"},
   "Snowflake Cortex Agents":      {token:"Snowflake service user or OAuth client",                  llm:"inside", mcp:"seen",    a2a:"na",   other:"Snowflake query history"},
   "Databricks Mosaic AI":         {token:"Databricks service principal",                            llm:"inside", mcp:"partial", a2a:"na",   other:"Unity Catalog audit log"},
   "Google Vertex AI Agent Builder":{token:"Google Cloud service account",                           llm:"inside", mcp:"seen",    a2a:"seen", other:"Vertex AI agent registry"},
-  "Salesforce Agentforce":        {token:"Salesforce connected app (OAuth client)",                 llm:"inside", mcp:"seen",    a2a:"na",   other:"Agentforce registry"},
 };
 const AGENT_VIS = {
   seen:   {l:"Through the gateway",          c:"#16a34a"},
@@ -31626,7 +31624,7 @@ const SGW_KIND = {
 };
 const SGW_PROVIDERS = [
   {v:"openAI", l:"OpenAI", key:true}, {v:"anthropic", l:"Anthropic", key:true}, {v:"gemini", l:"Gemini", key:true},
-  {v:"azureOpenAI", l:"Azure OpenAI", key:true}, {v:"vertex", l:"Vertex AI", region:true}, {v:"bedrock", l:"Amazon Bedrock", region:true},
+  {v:"vertex", l:"Vertex AI", region:true}, {v:"bedrock", l:"Amazon Bedrock", region:true},
 ];
 const sgwProv = v => SGW_PROVIDERS.find(p=>p.v===v) || {l:v};
 const SGW_MCP_TRANSPORTS = [
@@ -31680,7 +31678,7 @@ const sgwPolLabel = k => (SGW_POLICY_DEFS[k]||{}).label || k;
 // configuration (gateways, routes, llm) is generated from it by sgwFromSetup.
 // Placement "network" = Solix-managed gateway in the customer's network (EDG is the control
 // plane; replicas enroll and poll outbound). Placement "hosted" = Solix runs it.
-const SGW_STORES = [{v:"aws",l:"AWS Secrets Manager"},{v:"azure",l:"Azure Key Vault"},{v:"vault",l:"HashiCorp Vault"},{v:"k8s",l:"Kubernetes secrets"}];
+const SGW_STORES = [{v:"aws",l:"AWS Secrets Manager"},{v:"vault",l:"HashiCorp Vault"},{v:"k8s",l:"Kubernetes secrets"}];
 // Secrets that exist in the customer's store (network) or in the Solix vault (hosted).
 const SGW_VAULT = ["llm/openai-key","llm/anthropic-key","llm/gemini-key","mcp/oracle-hr-oauth","mcp/claims-token","mcp/snowflake-oauth","tls/agents-corp-local"];
 const SGW_HOSTED_VAULT = ["llm/openai-key","llm/anthropic-key","llm/gemini-key"];
@@ -32670,7 +32668,7 @@ let _agentsVer = 0; const _agentsSubs = new Set();
 const agentsBump = () => { _agentsVer++; _agentsSubs.forEach(f=>f()); };
 const useAgentsVer = () => { const [,f] = useState(0); useEffect(()=>{ const s=()=>f(x=>x+1); _agentsSubs.add(s); return ()=>_agentsSubs.delete(s); },[]); return _agentsVer; };
 const AGENT_REG_SECTIONS = ["Agent","Deployment","Workload binding","Review"];
-const AGENT_PLATFORMS = ["Custom · LangGraph","Microsoft Copilot Studio","Amazon Bedrock Agents","Snowflake Cortex Agents","Databricks Mosaic AI","Google Vertex AI Agent Builder","Salesforce Agentforce"];
+const AGENT_PLATFORMS = ["Custom · LangGraph","Amazon Bedrock Agents","Snowflake Cortex Agents","Databricks Mosaic AI","Google Vertex AI Agent Builder"];
 const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
   const [cur, setCur] = useState(0);
   const [done, setDone] = useState(null);
