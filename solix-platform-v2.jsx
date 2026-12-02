@@ -52491,7 +52491,7 @@ const SLModelSidebar = ({mdl, ents, dims, facts, mets, gTerms, onPatch, onToast}
         <SLMetaLabel>Details</SLMetaLabel>
         {[["Domain",mdl.domain],["Tables",String(ents.length)],["Dimensions",String(dims.length)],
           ["Measures",String(facts.length)],["Metrics",String(mets.length)],
-          ["Created",mdl.created],["Published",mdl.lastPublished||"Never"],["Synced",mdl.lastSynced||"Never"],
+          ["Created",mdl.created],["Published",mdl.lastPublished||"Never"],
           ["Format",`Ossie ${OSSIE_VERSION}`]].map(([k,v])=>(
           <div key={k} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,marginBottom:7}}>
             <span style={{fontSize:12,color:T.textMuted}}>{k}</span>
