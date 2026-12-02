@@ -2609,7 +2609,7 @@ const DQ_TEST_CASES = [
   {id:"tcd1", name:"fct_revenue.order_id not null",        suiteId:"ts5",table:"commerce.orders_fact", col:"order_id",    defId:"td21",defName:"Column Values To Be Not Null", dim:"Completeness", status:"Success", lastVal:"0 nulls",           expected:"0 null values",                                              lastRun:"35m ago", history:[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1], params:{}, source:"dbt", dbtTest:"not_null_fct_revenue_order_id", readOnly:true, failedReason:"", incidentId:null},
   {id:"tcd2", name:"fct_revenue.customer_id relationships",suiteId:"ts5",table:"commerce.orders_fact", col:"customer_id", defId:"td19",defName:"Column Values To Be In Set",   dim:"Consistency",  status:"Aborted", lastVal:"312 orphans",       expected:"every customer_id present in customers_snapshot",            lastRun:"35m ago", history:[1,1,1,1,1,1,1,1,1,1,0.5,0.5,0.5,0.5,0.5], params:{}, source:"dbt", dbtTest:"relationships_fct_revenue_customer", readOnly:true, failedReason:"312 customer_id values absent from customers_snapshot — backfill in progress. dbt severity is warn, so the run continued.", incidentId:null},
   {id:"tcd3", name:"stg_orders.status accepted values",    suiteId:"ts5",table:"commerce.orders_fact", col:"order_status",defId:"td19",defName:"Column Values To Be In Set",   dim:"Validity",     status:"Failed",  lastVal:"refunded_pending",  expected:"pending, confirmed, shipped, delivered, cancelled, refunded",  lastRun:"35m ago", history:[1,1,1,1,1,1,1,1,1,1,0,0,0,0,0], params:{}, source:"dbt", dbtTest:"accepted_values_stg_orders_status", readOnly:true, failedReason:"Upstream staging model emits refunded_pending, which the finance mart does not handle. Fix in the dbt repo, not in EDG.", incidentId:null},
-  {id:"tc1", name:"orders.total_amount value range",    suiteId:"ts1",table:"commerce.orders",         col:"total_amount", defId:"td18",defName:"Column Values To Be Between",       dim:"Validity",     status:"Success", lastVal:"4,829.50",   expected:"0 — 100,000",                                         lastRun:"2h ago",  history:[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1], params:{minValue:0,maxValue:100000},     failedReason:"",                                incidentId:null},
+  {id:"tc1", name:"orders.total_amount value range",    suiteId:"ts1",glossaryTerms:["Customer Lifetime Value"],table:"commerce.orders",         col:"total_amount", defId:"td18",defName:"Column Values To Be Between",       dim:"Validity",     status:"Success", lastVal:"4,829.50",   expected:"0 — 100,000",                                         lastRun:"2h ago",  history:[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1], params:{minValue:0,maxValue:100000},     failedReason:"",                                incidentId:null},
   {id:"tc2", name:"orders row count range",             suiteId:"ts1",table:"commerce.orders",         col:null,           defId:"td1", defName:"Table Row Count To Be Between",      dim:"Volume",       status:"Aborted", lastVal:"48,293",     expected:"50,000 — 80,000",                                     lastRun:"2h ago",  history:[1,1,1,1,1,1,0.5,1,1,0.5,0.5,0.5,0.5,0.5,0.5], params:{minValue:50000,maxValue:80000}, failedReason:"Row count 48,293 is below minimum threshold 50,000", incidentId:"inc3"},
   {id:"tc3", name:"orders.status value in set",         suiteId:"ts1",table:"commerce.orders",         col:"status",       defId:"td19",defName:"Column Values To Be In Set",         dim:"Validity",     status:"Failed",  lastVal:"refunded_pending", expected:"pending, confirmed, shipped, delivered, cancelled, refunded", lastRun:"2h ago",history:[1,1,1,1,1,1,1,1,1,1,0,0,0,0,0], params:{allowedValues:["pending","confirmed","shipped","delivered","cancelled","refunded"]}, failedReason:"Found unexpected value 'refunded_pending' in 847 rows", incidentId:"inc1"},
   {id:"tc4", policyId:1, ruleName:"Mask PII for non-data-owners", name:"orders.customer_id not null",        suiteId:"ts1",table:"commerce.orders",         col:"customer_id",  defId:"td21",defName:"Column Values To Be Not Null",       dim:"Completeness", status:"Success", lastVal:"0 nulls",    expected:"0 null values",                                       lastRun:"2h ago",  history:[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1], params:{},                              failedReason:"",                                incidentId:null},
@@ -3630,29 +3630,45 @@ const GlTermGraphTab = (props) => {
   return <GlTermRelationsTab {...props} view={view}
     toolbar={<SegTabs tabs={[{key:"graph",label:"Graph"},{key:"list",label:"List"}]} active={view} onChange={setView}/>}/>;
 };
+const GL_ADD_KINDS = [{v:"term",l:"Term"},{v:"catalog",l:"Catalog asset"},{v:"product",l:"Data product"},{v:"domain",l:"Domain"}];
 const GlTermRelationsTab = ({term, terms, glossaries, canEdit, me, onOpenTerm, onToast, patchTerm, slStore, onNav, view="list", toolbar}) => {
-  useOnt();
+  useOnt(); useDataProducts(); useDomains(); useDQTestCases(); usePoliciesStore();
   const all = glRelTerms(terms);
   const t = all.find(x=>x.id===term.id) || term;
   const rows = GLG.relationsOf(t, all);
   const assets = glLinkedRows(term, slStore||{});
   const [kind, setKind] = useState("all");   // all | terms | assets
+  const [obj, setObj] = useState("");        // object filter for asset rows
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
-  const [f, setF] = useState({type:"related", to:"", note:""});
-  const err = adding ? GLG.checkRelation(t, all, f) : null;
+  const blank = {kind:"term", type:"related", to:"", note:"", pick:""};
+  const [f, setF] = useState(blank);
+  const err = adding && f.kind==="term" ? GLG.checkRelation(t, all, f) : null;
   const gName = (id) => (glossaries.find(g=>g.id===id)||{}).name || "—";
   const types = Object.entries(GLG.GL_REL).filter(([,v])=>!v.fromTypes || v.fromTypes.includes(t.termType||"Term"));
   // Write the relationships of a term explicitly the first time one changes.
   const relsOf = (x) => (all.find(y=>y.id===x.id)||x).relations || [];
+  const linkedNames = (term.linkedAssets||[]).map(a=>a.name||a);
+  const pickOptions = f.kind==="catalog" ? ASSETS.filter(a=>!linkedNames.includes(a.name)).sort((a,b)=>a.name.localeCompare(b.name)).map(a=>({v:a.name, l:`${a.name} · ${a.type}`}))
+    : f.kind==="product" ? _dpState.filter(p=>!(p.glossaryTerms||[]).includes(term.term)).map(p=>({v:p.id, l:p.displayName||p.name}))
+    : f.kind==="domain" ? _domainsState.filter(d=>!(d.glossaryTerms||[]).includes(term.term)).map(d=>({v:d.id, l:d.displayName||d.name}))
+    : [];
+  const addErr = f.kind==="term" ? (f.to ? err : "Select a term") : (f.pick ? null : "Select one");
   const save = () => {
-    if(err){ onToast&&onToast(err,"error"); return; }
-    if(f.type==="broader"){
-      if(!canEdit){ onToast&&onToast("Only an owner or steward sets the parent term","error"); return; }
-      patchTerm(t.id, {broader:f.to, relations:relsOf(t)});
-    } else patchTerm(t.id, {relations:[...relsOf(t), {id:ONT.uid("gr"), type:f.type, to:f.to, note:f.note.trim(), status:canEdit?"approved":"proposed", by:me, at:new Date().toISOString()}]});
-    onToast&&onToast(canEdit||f.type==="broader"?"Relationship added":"Relationship proposed · an owner or steward approves it","success");
-    setAdding(false); setF({type:"related", to:"", note:""});
+    if(addErr){ onToast&&onToast(addErr,"error"); return; }
+    if(f.kind==="term"){
+      if(f.type==="broader"){
+        if(!canEdit){ onToast&&onToast("Only an owner or steward sets the parent term","error"); return; }
+        patchTerm(t.id, {broader:f.to, relations:relsOf(t)});
+      } else patchTerm(t.id, {relations:[...relsOf(t), {id:ONT.uid("gr"), type:f.type, to:f.to, note:f.note.trim(), status:canEdit?"approved":"proposed", by:me, at:new Date().toISOString()}]});
+      onToast&&onToast(canEdit||f.type==="broader"?"Relationship added":"Relationship proposed · an owner or steward approves it","success");
+    } else {
+      if(f.kind==="catalog"){ const a = ASSETS.find(x=>x.name===f.pick)||{}; patchTerm(term.id, {linkedAssets:[...(term.linkedAssets||[]), {name:f.pick, type:a.type||"Asset"}]}); }
+      if(f.kind==="product") dpSet(prev=>prev.map(p=>p.id===f.pick?{...p, glossaryTerms:[...(p.glossaryTerms||[]), term.term]}:p));
+      if(f.kind==="domain") domainsSet(prev=>prev.map(d=>d.id===f.pick?{...d, glossaryTerms:[...(d.glossaryTerms||[]), term.term]}:d));
+      onToast&&onToast(`${(GL_ADD_KINDS.find(k=>k.v===f.kind)||{}).l} linked`,"success");
+    }
+    setAdding(false); setF(blank);
   };
   const holder = (r) => r.dir==="out" ? t : r.other;
   const remove = (r) => {
@@ -3660,23 +3676,30 @@ const GlTermRelationsTab = ({term, terms, glossaries, canEdit, me, onOpenTerm, o
     else { const h = holder(r); patchTerm(h.id, {relations:relsOf(h).filter(x=>x.id!==r.rel.id)}); }
     onToast&&onToast("Relationship removed","success");
   };
+  const unlink = (a) => {
+    if(a.object==="Catalog") patchTerm(term.id, {linkedAssets:(term.linkedAssets||[]).filter(x=>(x.name||x)!==a.name)});
+    if(a.object==="Data product") dpSet(prev=>prev.map(p=>p.id===a.id?{...p, glossaryTerms:(p.glossaryTerms||[]).filter(x=>x!==term.term)}:p));
+    if(a.object==="Domain") domainsSet(prev=>prev.map(d=>d.id===a.id?{...d, glossaryTerms:(d.glossaryTerms||[]).filter(x=>x!==term.term)}:d));
+    onToast&&onToast("Link removed","success");
+  };
   const decide = (r, ok) => { const h = holder(r); patchTerm(h.id, {relations:relsOf(h).map(x=>x.id===r.rel.id?{...x, status:ok?"approved":"rejected", decidedBy:me}:x)});
     onToast&&onToast(ok?"Relationship approved":"Relationship rejected","success"); };
+  const objects = [...new Set(assets.map(a=>a.object))];
   return (
     <div>
-      <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+      <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12,flexWrap:"wrap"}}>
         {toolbar}
         {view==="list" && <SegTabs tabs={[{key:"all",label:"All",count:rows.length+assets.length},{key:"terms",label:"Terms",count:rows.length},{key:"assets",label:"Assets",count:assets.length}]} active={kind} onChange={setKind}/>}
-        {view==="list" && <div style={{width:240}}><Input2 placeholder="Search…" value={q} onChange={e=>setQ(e.target.value)} icon={Ic.search(12)}/></div>}
+        {view==="list" && kind!=="terms" && <div style={{width:170}}><SLSelect value={obj} onChange={e=>setObj(e.target.value)} placeholder="All objects" options={objects}/></div>}
+        {view==="list" && <div style={{width:220}}><Input2 placeholder="Search…" value={q} onChange={e=>setQ(e.target.value)} icon={Ic.search(12)}/></div>}
         <span style={{flex:1}}/>
-        <Btn icon={Ic.plus(10)} onClick={()=>onToast&&onToast("Open the catalog to link an asset","success")}>Link asset</Btn>
-        <Btn variant="primary" icon={Ic.plus(10)} onClick={()=>setAdding(true)} disabled={(t.status||t.cert)==="Deprecated"}>Add relationship</Btn>
+        <Btn variant="primary" icon={Ic.plus(10)} onClick={()=>{ setF(blank); setAdding(true); }} disabled={(t.status||t.cert)==="Deprecated"}>Add</Btn>
       </div>
       {view==="graph" ? <KgObjectTab ids={[`term:${t.id}`]} name={t.term}/> : (()=>{
         const match = (txt) => !q || txt.toLowerCase().includes(q.toLowerCase());
         const openAsset = (a) => {
           if(a.object==="Ontology"){ _ontJump = {id:a.ont.id, tab:"classes"}; onNav&&onNav("ontologies"); }
-          else if(a.object==="Semantic model") onNav&&onNav("semanticlayer");
+          else if(a.nav) onNav&&onNav(a.nav);
         };
         const termRows = kind==="assets" ? [] : rows.filter(r=>match(`${r.label} ${r.other.term} ${gName(r.other.glossary)} ${r.note||""}`)).map(r=>({key:r.key, open:()=>onOpenTerm&&onOpenTerm(r.other.id), cells:[
           <span style={{display:"inline-flex",alignItems:"center",gap:6}}><span style={{width:8,height:8,borderRadius:2,background:GL_REL_C[r.type]||T.textMuted}}/>{r.label}</span>,
@@ -3687,43 +3710,67 @@ const GlTermRelationsTab = ({term, terms, glossaries, canEdit, me, onOpenTerm, o
             {r.status==="proposed" && canEdit && <><Btn small ghost onClick={()=>decide(r,false)}>Reject</Btn><Btn small onClick={()=>decide(r,true)}>Approve</Btn></>}
             {(canEdit || (r.status==="proposed" && r.rel && r.rel.by===me)) && <Btn small ghost onClick={()=>remove(r)}>Remove</Btn>}
           </span>]}));
-        const assetRows = kind==="terms" ? [] : assets.filter(a=>match(`${a.name} ${a.type} ${a.object} ${a.where}`)).map(a=>({key:"as_"+a.key, open:()=>openAsset(a), cells:[
+        const assetRows = kind==="terms" ? [] : assets.filter(a=>(!obj || a.object===obj) && match(`${a.name} ${a.type} ${a.object} ${a.where}`)).map(a=>({key:"as_"+a.key, open:()=>openAsset(a), cells:[
           <span style={{display:"inline-flex",alignItems:"center",gap:6}}><span style={{width:8,height:8,borderRadius:2,background:"#0ea5e9"}}/>Used in</span>,
           <span style={{fontWeight:600,color:T.text}}>{a.name}</span>,
-          a.type, `${a.object} · ${a.where}`, "—", ""]}));
+          a.type, `${a.object} · ${a.where}`, "—",
+          <span onClick={e=>e.stopPropagation()} style={{display:"flex",gap:6,justifyContent:"flex-end"}}>
+            {canEdit && ["Catalog","Data product","Domain"].includes(a.object) && <Btn small ghost onClick={()=>unlink(a)}>Remove</Btn>}
+          </span>]}));
         return <OntTable empty={kind==="assets"?"No linked assets yet":kind==="terms"?"No term relationships yet":"No relationships yet"} onRow={r=>r.open()}
-          cols={[{l:"Relationship",w:"1fr"},{l:"Name",w:"1.6fr"},{l:"Type",w:".7fr"},{l:"In",w:"1.4fr"},{l:"Status",w:".7fr"},{l:"",w:"1.1fr"}]}
+          cols={[{l:"Relationship",w:"1fr"},{l:"Name",w:"1.6fr"},{l:"Type",w:".8fr"},{l:"In",w:"1.5fr"},{l:"Status",w:".6fr"},{l:"",w:"1fr"}]}
           rows={[...termRows, ...assetRows]}/>;
       })()}
-      {adding && <OntDrawerShell title={`Add relationship · ${t.term}`} width={520} onClose={()=>setAdding(false)} footer={<>
-          <span style={{flex:1,fontSize:11.5,color:err?T.rose:T.textMuted}}>{f.to?(err||""):""}</span>
-          <Btn ghost onClick={()=>setAdding(false)}>Cancel</Btn><Btn variant="primary" disabled={!!err} onClick={save}>Add</Btn></>}>
-        <OntField label="Relationship"><SLSelect value={f.type} onChange={e=>setF({...f, type:e.target.value})} options={types.map(([k,v])=>({v:k,l:v.l}))}/></OntField>
-        <OntField label="Term"><SLSelect value={f.to} onChange={e=>setF({...f, to:e.target.value})} placeholder="Select a term"
-          options={all.filter(x=>x.id!==t.id && (x.status||x.cert)!=="Rejected").sort((a,b)=>a.term.localeCompare(b.term)).map(x=>({v:x.id, l:`${x.term} · ${gName(x.glossary)}`}))}/></OntField>
-        {f.type!=="broader" && <OntField label="Note"><Input2 multiline rows={2} value={f.note} onChange={e=>setF({...f, note:e.target.value})} placeholder="Why the two are linked"/></OntField>}
-        {f.to && !err && <div style={{fontSize:12,color:T.textSub,padding:"10px 12px",background:T.bgElevated,borderRadius:8}}>
-          <b>{t.term}</b> · {GLG.GL_REL[f.type].l.toLowerCase()} · <b>{(all.find(x=>x.id===f.to)||{}).term}</b></div>}
+      {adding && <OntDrawerShell title={`Add · ${t.term}`} width={520} onClose={()=>setAdding(false)} footer={<>
+          <span style={{flex:1,fontSize:11.5,color:T.rose}}>{(f.to||f.pick)?(addErr||""):""}</span>
+          <Btn ghost onClick={()=>setAdding(false)}>Cancel</Btn><Btn variant="primary" disabled={!!addErr} onClick={save}>Add</Btn></>}>
+        <OntField label="Type"><SLSelect value={f.kind} onChange={e=>setF({...blank, kind:e.target.value})} options={GL_ADD_KINDS}/></OntField>
+        {f.kind==="term" ? <>
+          <OntField label="Relationship"><SLSelect value={f.type} onChange={e=>setF({...f, type:e.target.value})} options={types.map(([k,v])=>({v:k,l:v.l}))}/></OntField>
+          <OntField label="Term"><SLSelect value={f.to} onChange={e=>setF({...f, to:e.target.value})} placeholder="Select a term"
+            options={all.filter(x=>x.id!==t.id && (x.status||x.cert)!=="Rejected").sort((a,b)=>a.term.localeCompare(b.term)).map(x=>({v:x.id, l:`${x.term} · ${gName(x.glossary)}`}))}/></OntField>
+          {f.type!=="broader" && <OntField label="Note"><Input2 multiline rows={2} value={f.note} onChange={e=>setF({...f, note:e.target.value})} placeholder="Why the two are linked"/></OntField>}
+          {f.to && !err && <div style={{fontSize:12,color:T.textSub,padding:"10px 12px",background:T.bgElevated,borderRadius:8}}>
+            <b>{t.term}</b> · {GLG.GL_REL[f.type].l.toLowerCase()} · <b>{(all.find(x=>x.id===f.to)||{}).term}</b></div>}
+        </> : <OntField label={(GL_ADD_KINDS.find(k=>k.v===f.kind)||{}).l}>
+          <SLSelect value={f.pick} onChange={e=>setF({...f, pick:e.target.value})} placeholder="Select one" options={pickOptions}/></OntField>}
       </OntDrawerShell>}
     </div>);
 };
-// Everything a term is linked to, in one list: catalog assets, semantic model
-// items and ontology classes. Search, and a filter by object and by type.
+// Policies that test for a glossary term name it in a condition value.
+const glPolicyUses = (p, name) => {
+  let hit = false;
+  const walk = (o) => { if(hit || !o || typeof o!=="object") return;
+    if(!Array.isArray(o) && /glossary/i.test(String(o.f||o.field||o.attr||o.id||""))){
+      const v = o.v!==undefined ? o.v : o.value!==undefined ? o.value : o.values;
+      if((Array.isArray(v) ? v : [v]).some(x=>String(x||"").toLowerCase()===name.toLowerCase())){ hit = true; return; }
+    }
+    Object.values(o).forEach(walk); };
+  walk(p.rules||p.conds||p);
+  return hit;
+};
+// Everything that uses a term, in one list: catalog assets, data products, domains,
+// policies, data quality tests, semantic model items and ontology classes.
 const glLinkedRows = (term, slStore) => {
   const models = slStore.models||[];
   const inModels = (eid) => models.filter(m=>(m.entityIds||[]).includes(eid)).map(m=>m.name).join(", ");
+  const has = (x) => (x.glossaryTerms||[]).includes(term.term);
   return [
     ...(term.linkedAssets||[]).map((a,i)=>{ const x = ASSETS.find(y=>y.name===(a.name||a)) || {};
-      return {key:`a${i}`, object:"Catalog", type:a.type||x.type||"Asset", name:a.name||a, where:x.db||x.connectionLabel||x.domain||"—"}; }),
-    ...(slStore.metrics||[]).filter(m=>m.termId===term.id).map(m=>({key:m.id, object:"Semantic model", type:"Metric", name:m.name, where:(models.find(x=>x.id===m.model)||{}).name||"—"})),
-    ...(slStore.dims||[]).filter(d=>d.termId===term.id).map(d=>({key:d.id, object:"Semantic model", type:"Dimension", name:d.name, where:inModels(d.entity)||"—"})),
-    ...(slStore.entities||[]).filter(e=>e.concept===term.id).map(e=>({key:e.id, object:"Semantic model", type:"Table", name:`${e.name} · ${e.table}`, where:inModels(e.id)||"—"})),
+      return {key:`a${i}`, object:"Catalog", type:a.type||x.type||"Asset", name:a.name||a, where:x.db||x.connectionLabel||x.domain||"—", nav:"catalog"}; }),
+    ..._dpState.filter(has).map(p=>({key:`dp_${p.id}`, id:p.id, object:"Data product", type:"Data product", name:p.displayName||p.name, where:p.domain||"—", nav:"dataproducts"})),
+    ..._domainsState.filter(has).map(d=>({key:`dm_${d.id}`, id:d.id, object:"Domain", type:"Domain", name:d.displayName||d.name, where:d.domainType||"—", nav:"domains"})),
+    ..._policiesStore.filter(p=>glPolicyUses(p, term.term)).map(p=>({key:`pol_${p.id}`, object:"Policy", type:"Policy", name:p.name, where:p.category||"—", nav:"policymanager"})),
+    ..._dqtcSnap.filter(has).map(c=>({key:`dq_${c.id}`, object:"Data quality", type:"Test", name:c.name, where:c.table||"—", nav:"quality"})),
+    ...(slStore.metrics||[]).filter(m=>m.termId===term.id).map(m=>({key:m.id, object:"Semantic model", type:"Metric", name:m.name, where:(models.find(x=>x.id===m.model)||{}).name||"—", nav:"semanticlayer"})),
+    ...(slStore.dims||[]).filter(d=>d.termId===term.id).map(d=>({key:d.id, object:"Semantic model", type:"Dimension", name:d.name, where:inModels(d.entity)||"—", nav:"semanticlayer"})),
+    ...(slStore.entities||[]).filter(e=>e.concept===term.id).map(e=>({key:e.id, object:"Semantic model", type:"Table", name:`${e.name} · ${e.table}`, where:inModels(e.id)||"—", nav:"semanticlayer"})),
     ...glClassesOf(term.id).map(({o,c})=>({key:`o_${o.id}_${c.id}`, object:"Ontology", type:"Class", name:c.name, where:o.name, ont:o})),
   ];
 };
 // What a term is used as, read from its links: "Metric" when a semantic model metric
 // carries it, "Class" when an ontology class does, and so on.
-const glUsedAs = (term, slStore) => [...new Set(glLinkedRows(term, slStore||{}).filter(r=>r.object!=="Catalog").map(r=>r.type))];
+const glUsedAs = (term, slStore) => [...new Set(glLinkedRows(term, slStore||{}).filter(r=>r.object==="Semantic model"||r.object==="Ontology").map(r=>r.type))];
 const GL_LINK_FILTERS = [{k:"all",l:"All"},{k:"Semantic model",l:"Semantic model"},{k:"Ontology",l:"Ontology"},{k:"Catalog",l:"Catalog"},{k:"none",l:"Not linked"}];
 const glLinkedTo = (term, slStore, k) => {
   if(!k || k==="all") return true;
@@ -8450,7 +8497,7 @@ const QualityView = ({onToast=()=>{}}) => {
       const autoName = tcName||(level==="column"&&tcSelCol?`${tcSelTable}.${tcSelCol}_custom_sql`:`${tcSelTable}_custom_sql`);
       const resolved = resolveSQLTemplate(tcSQLQuery,tcSelTable,tcSelCol,tcParams);
       newCase = {id:`tc${Date.now()}`,name:autoName,suiteId:sId,table:tcSelTable,col:level!=="table"?tcSelCol:null,defId:"custom_sql",defName:"Custom SQL",dim:tcDim||"Consistency",status:"Success",lastVal:"—",expected:uParams.map(k=>`${k}: ${tcParams[k]||"—"}`).join(", ")||"—",lastRun:"Never",history:[],params:tcParams,sql:tcSQLQuery,resolvedSql:resolved,
-        sqlStrategy:tcSQLStrategy||"ROWS",sqlOperator:tcSQLOperator||"==",sqlThreshold:tcSQLThreshold===""?0:+tcSQLThreshold,partitionExpr:tcSQLPartitionExpr,severity:tcRun.severity,failedReason:"",incidentId:null};
+        sqlStrategy:tcSQLStrategy||"ROWS",sqlOperator:tcSQLOperator||"==",sqlThreshold:tcSQLThreshold===""?0:+tcSQLThreshold,partitionExpr:tcSQLPartitionExpr,severity:tcRun.severity,glossaryTerms:tcGlossary,failedReason:"",incidentId:null};
     } else {
       const isCustomDef = tcSelType.logic==="customSql";
       const autoName = tcName||(level==="column"&&tcSelCol?`${tcSelTable}.${tcSelCol}_${tcSelType.fn}`:level==="table"?`${tcSelTable}_${tcSelType.fn}`:tcSelType.name);
@@ -8460,7 +8507,7 @@ const QualityView = ({onToast=()=>{}}) => {
         ...(tcSelType.rowLevel?{mostly:tcRun.mostly===""||tcRun.mostly==null?100:tcRun.mostly,thresholdUnit:tcRun.thresholdUnit||"pct",warnMostly:tcRun.warnMostly??"",warnIf:tcRun.warnIf??"",errorIf:tcRun.errorIf===""||tcRun.errorIf==null?0:tcRun.errorIf,data:{rows:seenRows,unexpected:0}}:{}),
         ...(tcSelType.freshness?{data:{ageHours:+(0.5+(dqHash(tcSelTable)%40)/10).toFixed(1)}}:{}),
         ...(tcSelType.bounds?{thresholdMode:tcRun.thresholdMode||"fixed",dynWindow:tcRun.dynWindow||7,dynPct:tcRun.dynPct===""||tcRun.dynPct==null?10:tcRun.dynPct}:{}),...(!tcSelType.schema&&!isCustomDef&&tcRun.rowFilter.trim()?{rowFilter:tcRun.rowFilter.trim()}:{}),
-        severity:tcRun.severity,failedReason:"",incidentId:null};
+        severity:tcRun.severity,glossaryTerms:tcGlossary,failedReason:"",incidentId:null};
     }
     setTestCases(prev=>[...prev,newCase]);
     setSuites(prev=>prev.map(s=>s.id===sId?{...s,testCount:s.testCount+1,success:s.success+1}:s));
@@ -35127,7 +35174,7 @@ const AnalyticsView = ()=>{
 // DOMAINS & DATA PRODUCTS — MOCK DATA
 // ─────────────────────────────────────────────
 const DOMAIN_LIST_DATA = [
-  {id:"d1",name:"Commerce",displayName:"Commerce",icon:"🛒",color:"#0ea5e9",
+  {id:"d1",name:"Commerce",displayName:"Commerce",icon:"🛒",color:"#0ea5e9",glossaryTerms:["Customer Lifetime Value"],
    domainType:"Source-aligned",
    description:"Core transactional and order management data. Owns the order lifecycle from cart to fulfillment, customer records, and product catalog. All commerce revenue metrics originate here.",
    owners:["maya.chen"],experts:["dev.patel","sarah.kim"],tags:["revenue","PII"],cert:"Approved",
@@ -35172,7 +35219,7 @@ const useDomains = () => {
 };
 
 const DATA_PRODUCTS_DATA = [
-  {id:"dp1",name:"order-analytics",displayName:"Order Analytics",domain:"Commerce",
+  {id:"dp1",name:"order-analytics",displayName:"Order Analytics",domain:"Commerce",glossaryTerms:["Customer Lifetime Value","Monthly Recurring Revenue"],
    icon:"📊",color:"#0ea5e9",
    description:"Core order metrics and KPIs for business reporting. Includes GMV, AOV, conversion rates, order status distribution, and fulfillment SLAs. Published weekly and consumed by Finance and Marketing domains.",
    owners:["maya.chen"],experts:["dev.patel"],
@@ -35769,7 +35816,6 @@ const DomainsView = ({onAsset, onNav, onToast, deepLinkDomainId}) => {
   // domain profile inline tag/glossary inputs
   const [dmTagInput,        setDmTagInput]        = useState("");
   const [dmGlInput,         setDmGlInput]         = useState("");
-  const [dmGlossaryTerms,   setDmGlossaryTerms]   = useState([]);
   // edit domain
   const [editDomainOpen,    setEditDomainOpen]    = useState(false);
   const [editDd,            setEditDd]            = useState(null);
@@ -35790,6 +35836,8 @@ const DomainsView = ({onAsset, onNav, onToast, deepLinkDomainId}) => {
   const patchProduct = (id,patch) => setProducts(prev=>prev.map(p=>p.id===id?{...p,...patch}:p));
 
   const selectedDomain  = domains.find(d=>d.id===selectedDomainId);
+  const dmGlossaryTerms = (selectedDomain&&selectedDomain.glossaryTerms)||[];
+  const setDmGlossaryTerms = (fn) => selectedDomain && patchDomain(selectedDomain.id, {glossaryTerms: typeof fn==="function" ? fn(dmGlossaryTerms) : fn});
   const selectedProduct = products.find(p=>p.id===selectedProductId);
   const domainProducts  = selectedDomain ? products.filter(p=>p.domain===selectedDomain.name) : [];
   const domainAssets    = selectedDomain ? ASSETS.filter(a=>a.domain===selectedDomain.name||(selectedDomain.extraAssetIds||[]).includes(a.id)) : [];
