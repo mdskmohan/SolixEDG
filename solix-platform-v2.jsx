@@ -3628,7 +3628,7 @@ const GlTermGraphTab = (props) => {
   return <GlTermRelationsTab {...props} view={view}
     toolbar={<SegTabs tabs={[{key:"graph",label:"Graph"},{key:"list",label:"List"}]} active={view} onChange={setView}/>}/>;
 };
-const GL_ADD_KINDS = [{v:"term",l:"Term"},{v:"catalog",l:"Catalog asset"},{v:"product",l:"Data product"},{v:"domain",l:"Domain"}];
+const GL_ADD_KINDS = [{v:"term",l:"Term"},{v:"catalog",l:"Catalog asset"},{v:"product",l:"Data product"},{v:"domain",l:"Domain"},{v:"model",l:"Semantic model"}];
 const GlTermRelationsTab = ({term, terms, glossaries, canEdit, me, onOpenTerm, onToast, patchTerm, slStore, onNav, view="list", toolbar}) => {
   useOnt(); useDataProducts(); useDomains(); useDQTestCases(); usePoliciesStore();
   const all = glRelTerms(terms);
@@ -3650,6 +3650,7 @@ const GlTermRelationsTab = ({term, terms, glossaries, canEdit, me, onOpenTerm, o
   const pickOptions = f.kind==="catalog" ? ASSETS.filter(a=>!linkedNames.includes(a.name)).sort((a,b)=>a.name.localeCompare(b.name)).map(a=>({v:a.name, l:`${a.name} · ${a.type}`}))
     : f.kind==="product" ? _dpState.filter(p=>!(p.glossaryTerms||[]).includes(term.term)).map(p=>({v:p.id, l:p.displayName||p.name}))
     : f.kind==="domain" ? _domainsState.filter(d=>!(d.glossaryTerms||[]).includes(term.term)).map(d=>({v:d.id, l:d.displayName||d.name}))
+    : f.kind==="model" ? (_slState.models||[]).filter(m=>!(m.terms||[]).includes(term.term)).map(m=>({v:m.id, l:m.name}))
     : [];
   const addErr = f.kind==="term" ? (f.to ? err : "Select a term") : (f.pick ? null : "Select one");
   const save = () => {
@@ -3664,6 +3665,7 @@ const GlTermRelationsTab = ({term, terms, glossaries, canEdit, me, onOpenTerm, o
       if(f.kind==="catalog"){ const a = ASSETS.find(x=>x.name===f.pick)||{}; patchTerm(term.id, {linkedAssets:[...(term.linkedAssets||[]), {name:f.pick, type:a.type||"Asset"}]}); }
       if(f.kind==="product") dpSet(prev=>prev.map(p=>p.id===f.pick?{...p, glossaryTerms:[...(p.glossaryTerms||[]), term.term]}:p));
       if(f.kind==="domain") domainsSet(prev=>prev.map(d=>d.id===f.pick?{...d, glossaryTerms:[...(d.glossaryTerms||[]), term.term]}:d));
+      if(f.kind==="model") slSet(prev=>({...prev, models:prev.models.map(m=>m.id===f.pick?{...m, terms:[...(m.terms||[]), term.term]}:m)}));
       onToast&&onToast(`${(GL_ADD_KINDS.find(k=>k.v===f.kind)||{}).l} linked`,"success");
     }
     setAdding(false); setF(blank);
@@ -3678,6 +3680,7 @@ const GlTermRelationsTab = ({term, terms, glossaries, canEdit, me, onOpenTerm, o
     if(a.object==="Catalog") patchTerm(term.id, {linkedAssets:(term.linkedAssets||[]).filter(x=>(x.name||x)!==a.name)});
     if(a.object==="Data product") dpSet(prev=>prev.map(p=>p.id===a.id?{...p, glossaryTerms:(p.glossaryTerms||[]).filter(x=>x!==term.term)}:p));
     if(a.object==="Domain") domainsSet(prev=>prev.map(d=>d.id===a.id?{...d, glossaryTerms:(d.glossaryTerms||[]).filter(x=>x!==term.term)}:d));
+    if(a.object==="Semantic model") slSet(prev=>({...prev, models:prev.models.map(m=>m.id===a.id?{...m, terms:(m.terms||[]).filter(x=>x!==term.term)}:m)}));
     onToast&&onToast("Link removed","success");
   };
   const decide = (r, ok) => { const h = holder(r); patchTerm(h.id, {relations:relsOf(h).map(x=>x.id===r.rel.id?{...x, status:ok?"approved":"rejected", decidedBy:me}:x)});
@@ -3713,7 +3716,7 @@ const GlTermRelationsTab = ({term, terms, glossaries, canEdit, me, onOpenTerm, o
           <span style={{fontWeight:600,color:T.text}}>{a.name}</span>,
           a.type, `${a.object} · ${a.where}`, "—",
           <span onClick={e=>e.stopPropagation()} style={{display:"flex",gap:6,justifyContent:"flex-end"}}>
-            {canEdit && ["Catalog","Data product","Domain"].includes(a.object) && <Btn small ghost onClick={()=>unlink(a)}>Remove</Btn>}
+            {canEdit && ["Catalog","Data product","Domain","Semantic model"].includes(a.object) && <Btn small ghost onClick={()=>unlink(a)}>Remove</Btn>}
           </span>]}));
         return <OntTable empty={kind==="assets"?"No linked assets yet":kind==="terms"?"No term relationships yet":"No relationships yet"} onRow={r=>r.open()}
           cols={[{l:"Relationship",w:"1fr"},{l:"Name",w:"1.6fr"},{l:"Type",w:".8fr"},{l:"In",w:"1.5fr"},{l:"Status",w:".6fr"},{l:"",w:"1fr"}]}
@@ -3751,7 +3754,6 @@ const glPolicyUses = (p, name) => {
 // policies, data quality tests, semantic model items and ontology classes.
 const glLinkedRows = (term, slStore) => {
   const models = slStore.models||[];
-  const inModels = (eid) => models.filter(m=>(m.entityIds||[]).includes(eid)).map(m=>m.name).join(", ");
   const has = (x) => (x.glossaryTerms||[]).includes(term.term);
   return [
     ...(term.linkedAssets||[]).map((a,i)=>{ const x = ASSETS.find(y=>y.name===(a.name||a)) || {};
@@ -3760,15 +3762,15 @@ const glLinkedRows = (term, slStore) => {
     ..._domainsState.filter(has).map(d=>({key:`dm_${d.id}`, id:d.id, object:"Domain", type:"Domain", name:d.displayName||d.name, where:d.domainType||"—", nav:"domains"})),
     ..._policiesStore.filter(p=>glPolicyUses(p, term.term)).map(p=>({key:`pol_${p.id}`, object:"Policy", type:"Policy", name:p.name, where:p.category||"—", nav:"policymanager"})),
     ..._dqtcSnap.filter(has).map(c=>({key:`dq_${c.id}`, object:"Data quality", type:"Test", name:c.name, where:c.table||"—", nav:"quality"})),
-    ...(slStore.metrics||[]).filter(m=>m.termId===term.id).map(m=>({key:m.id, object:"Semantic model", type:"Metric", name:m.name, where:(models.find(x=>x.id===m.model)||{}).name||"—", nav:"semanticlayer"})),
-    ...(slStore.dims||[]).filter(d=>d.termId===term.id).map(d=>({key:d.id, object:"Semantic model", type:"Dimension", name:d.name, where:inModels(d.entity)||"—", nav:"semanticlayer"})),
-    ...(slStore.entities||[]).filter(e=>e.concept===term.id).map(e=>({key:e.id, object:"Semantic model", type:"Table", name:`${e.name} · ${e.table}`, where:inModels(e.id)||"—", nav:"semanticlayer"})),
+    ...models.filter(m=>(m.terms||[]).includes(term.term)).map(m=>({key:`sm_${m.id}`, id:m.id, object:"Semantic model", type:"Semantic model", name:m.name, where:m.domain||"—", nav:"semanticlayer"})),
     ...glClassesOf(term.id).map(({o,c})=>({key:`o_${o.id}_${c.id}`, object:"Ontology", type:"Class", name:c.name, where:o.name, ont:o})),
   ];
 };
 // What a term is used as, read from its links: "Metric" when a semantic model metric
 // carries it, "Class" when an ontology class does, and so on.
-const glUsedAs = (term, slStore) => [...new Set(glLinkedRows(term, slStore||{}).filter(r=>r.object==="Semantic model"||r.object==="Ontology").map(r=>r.type))];
+const glUsedAs = (term, slStore) => { const st = slStore||{};
+  return [...new Set([...((st.metrics||[]).some(m=>m.termId===term.id)?["Metric"]:[]), ...((st.dims||[]).some(d=>d.termId===term.id)?["Dimension"]:[]),
+    ...((st.entities||[]).some(e=>e.concept===term.id)?["Table"]:[]), ...(glClassesOf(term.id).length?["Class"]:[])])]; };
 const GL_LINK_FILTERS = [{k:"all",l:"All"},{k:"Semantic model",l:"Semantic model"},{k:"Ontology",l:"Ontology"},{k:"Catalog",l:"Catalog"},{k:"none",l:"Not linked"}];
 const glLinkedTo = (term, slStore, k) => {
   if(!k || k==="all") return true;
