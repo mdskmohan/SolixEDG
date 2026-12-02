@@ -45067,14 +45067,14 @@ const SL_WINDOWS= ["quarter to date","year to date","month to date","trailing 12
 // Grain detection, in order of how much we trust the evidence.
 const slDetectKey = (table) => {
   const cols = SCHEMA[table] || [];
-  const pk = cols.find(c => c.pk);
-  if (pk) return {col: pk.name, why: "declared primary key", strong: true};
+  const pks = cols.filter(c => c.pk);
+  if (pks.length) return {col: pks[0].name, cols: pks.map(c => c.name), why: pks.length > 1 ? "declared primary key (composite)" : "declared primary key", strong: true};
   const cand = cols
     .map(c => ({c, p: COL_PROFILES[c.name] || {}}))
     .find(x => x.p.distinctPct === 100 && x.p.nullPct === 0);
-  if (cand) return {col: cand.c.name, why: `100% distinct · 0% null over ${cand.p.distinctCount||"—"} rows`, strong: true};
+  if (cand) return {col: cand.c.name, cols: [cand.c.name], why: `100% distinct · 0% null over ${cand.p.distinctCount||"—"} rows`, strong: true};
   const idish = cols.find(c => /(^|_)id$/i.test(c.name));
-  if (idish) return {col: idish.name, why: "named like an identifier — unverified", strong: false};
+  if (idish) return {col: idish.name, cols: [idish.name], why: "named like an identifier — unverified", strong: false};
   return null;
 };
 const slDetectTimeDims = (table) =>
@@ -45113,11 +45113,11 @@ const slEntityForAsset = (asset, existing) => {
     created: true,
     entity: {
       id: "e_a" + asset.id, assetId: asset.id, concept: null,
-      name: pretty, table, key: key ? key.col : null,
+      name: pretty, table, key: key ? key.col : null, keys: key ? key.cols : [],
       domain: asset.domain, owner: asset.owner,
       timeDims: times.length ? times : [],
       desc: asset.description || `Derived from ${asset.db || table}.`,
-      evidence: key ? `${key.col} · ${key.why}` : "No key could be detected — grain is undeclared.",
+      evidence: key ? `${key.cols.join(" + ")} · ${key.why}` : "No key could be detected — grain is undeclared.",
       keyStrong: key ? key.strong : false,
       bindings, nativeKey,
     },
@@ -46289,7 +46289,7 @@ const slGates = (m, metrics, opts) => {
   const base = (m.basedOn||[]).map(id=>(metrics||_slState.metrics).find(x=>x.id===id)).filter(Boolean);
   return [
     {k:"entity",  ok:!!ent,                       l:"Dataset and grain declared",
-     detail: ent ? `${ent.name} · one row per ${ent.key}` : "No table selected — the metric has no grain."},
+     detail: ent ? `${ent.name} · one row per ${slPKText(ent)}` : "No table selected — the metric has no grain."},
     {k:"time",    ok:!!m.timeDim && !!m.timeGrain, l:"Time dimension declared",
      detail: m.timeDim ? `${m.timeDim} at ${m.timeGrain} grain` : "No time dimension — the metric cannot be trended."},
     {k:"binding", ok:(m.bindings||[]).some(b=>b.confirmed), l:"At least one confirmed binding",
@@ -46460,7 +46460,7 @@ const SLSelect = ({value, onChange, options, placeholder}) => (
 // THE BUILDER — a right-side drawer with a section rail, per the create/edit
 // convention. Five sections, because five things are genuine decisions.
 // ═══════════════════════════════════════════════════════════════════════════
-const SLBuilderDrawer = ({open, onClose, onSave, metrics, dims, facts, entities, onToast, saveLabel}) => {
+const SLBuilderDrawer = ({open, onClose, onSave, metrics, dims, facts, entities, onToast, saveLabel, initial}) => {
   const SECTIONS = [
     {k:"identity",   l:"Identity",     d:"What it is called, and who owns it"},
     {k:"definition", l:"Definition",   d:"The sentence a business user fills in"},
@@ -46479,8 +46479,9 @@ const SLBuilderDrawer = ({open, onClose, onSave, metrics, dims, facts, entities,
           domain:"Finance", owner:"", steward:"", unit:"USD",
           entity:"", agg:"sum", col:"", timeDim:"", timeGrain:"day",
           filters:[], dims:[], definition:"", bindings:[], basedOn:[], formula:"", expr:"", window:"quarter to date",
-          numerator:{agg:"count distinct", col:"", label:""}, denominator:{agg:"count distinct", col:"", label:""}});
-  },[open]);
+          numerator:{agg:"count distinct", col:"", label:""}, denominator:{agg:"count distinct", col:"", label:""},
+          ...(initial ? JSON.parse(JSON.stringify(initial)) : {})});
+  },[open, initial]);
 
   if(!open || !m) return null;
   const patch = (p) => setM(prev=>({...prev,...p}));
@@ -47606,7 +47607,9 @@ const OntClassDrawer = ({o, cls, onClose, onToast, onAsset, apply}) => {
   const remove = () => {
     ap(x=>({...x, classes:x.classes.filter(y=>y.id!==d.id).map(y=>y.parent===d.id?{...y,parent:null}:y),
       rels:x.rels.filter(r=>r.from!==d.id&&r.to!==d.id), constraints:x.constraints.filter(k=>k.classId!==d.id),
-      mappings:MAP.mappingsOf(x).filter(m=>m.classId!==d.id)}));
+      individuals:(x.individuals||[]).filter(v=>v.classId!==d.id),
+      mappings:(()=>{ const gone = new Set(x.rels.filter(r=>r.from===d.id||r.to===d.id).map(r=>r.id));
+        return MAP.mappingsOf(x).filter(m=>m.classId!==d.id && !gone.has(m.relId)); })()}));
     onToast&&onToast(`${d.name} removed`,"success"); onClose();
   };
   const Req = ({children}) => <>{children}<span style={{color:T.rose}}> *</span></>;
@@ -47616,7 +47619,6 @@ const OntClassDrawer = ({o, cls, onClose, onToast, onAsset, apply}) => {
     <OntField label={<Req>Class name</Req>}><Input2 value={d.name} onChange={e=>setD({...d,name:e.target.value})} placeholder="e.g. Customer"/>
       {taken && <div style={{fontSize:11,color:T.rose,marginTop:4,display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>A class with this name exists
         {mode==="catalog" && pickTables.length>0 && <Btn small onClick={addToExisting}>Add {pickTables.join(", ")} as data source{pickTables.length===1?"":"s"} of {d.name.trim()}</Btn>}</div>}</OntField>
-    <OntField label="Identifier · IRI"><div style={{fontSize:12,color:T.textSub,fontFamily:"ui-monospace,monospace",padding:"8px 10px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8}}>{d.iri || (o.namespace ? `${o.namespace}${ONT.slug(d.name||"…")}` : "Assigned on save")}</div></OntField>
     <OntField label="Definition"><Input2 multiline rows={2} value={d.desc} onChange={e=>setD({...d,desc:e.target.value})} placeholder="What one instance of this class is"/></OntField>
     <OntField label="Synonyms"><Input2 value={syn} onChange={e=>setSyn(e.target.value)} placeholder="e.g. Client, Buyer"/></OntField>
     <div style={{display:"flex",gap:12}}>
@@ -47731,7 +47733,6 @@ const OntClassDrawer = ({o, cls, onClose, onToast, onAsset, apply}) => {
               <button onClick={()=>removeProp(p.id)} title="Remove property" style={{background:"transparent",border:"none",color:T.textMuted,cursor:"pointer",display:"flex"}}>{Ic.x(12)}</button>
             </div>
             {propOpen===p.id && <div style={{padding:"10px 12px",background:T.bg,borderBottom:i<d.props.length-1?`1px solid ${T.border}`:"none"}}>
-              <div style={{fontSize:11,color:T.textMuted,fontFamily:"ui-monospace,monospace",marginBottom:8}}>{p.iri || (o.namespace?`${o.namespace}${ONT.propSlug(p.name||"…")}`:"Assigned on save")}</div>
               <div style={{display:"flex",gap:10}}>
                 <div style={{flex:2}}><OntField label="Definition"><Input2 value={p.desc||""} onChange={e=>setProp(i,{desc:e.target.value})}/></OntField></div>
                 <div style={{flex:1}}><OntField label="Sub-property of"><SLSelect value={p.parentProp||""} onChange={e=>setProp(i,{parentProp:e.target.value||null})}
@@ -48002,10 +48003,9 @@ const OntRelDrawer = ({o, rel, onClose, onToast, apply}) => {
         <div style={{flex:1}}><OntField label="Relationship"><SLSelect value={d.std&&d.std.iri ? d.std.iri : relCustom ? "__custom" : ""} onChange={e=>pickRel(e.target.value)} placeholder="Select a relationship"
           options={[...ONT_STD_RELS.map(x=>({v:x.iri, l:`${x.label} · ${x.vocab}`})), {v:"__custom", l:"Custom name…"}]}/>
           {relCustom && <div style={{marginTop:6}}><Input2 value={d.name} onChange={e=>setD({...d,name:e.target.value, inverse:d.inverse||OAI.INVERSES[e.target.value.trim().toLowerCase()]||""})} placeholder="e.g. placed by"/></div>}
-          {d.std && d.std.iri && <div style={{fontSize:10.5,color:T.textMuted,marginTop:4,fontFamily:"ui-monospace,monospace"}}>sub-property of {d.std.iri}</div>}</OntField></div>
+          {d.std && d.std.vocab && <div style={{fontSize:10.5,color:T.textMuted,marginTop:4}}>Standard term · {d.std.vocab}</div>}</OntField></div>
         <div style={{flex:1}}><OntField label="Target class"><SLSelect value={d.to} onChange={e=>setD({...d,to:e.target.value})} placeholder="Select a class" options={opts}/></OntField></div>
       </div>
-      <OntField label="Identifier · IRI"><div style={{fontSize:12,color:T.textSub,fontFamily:"ui-monospace,monospace",padding:"8px 10px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8}}>{iri}</div></OntField>
       <OntField label="Definition"><Input2 multiline rows={2} value={d.desc} onChange={e=>setD({...d,desc:e.target.value})} placeholder="The customer who placed the order (the buyer)"/></OntField>
       <OntField label="Aliases"><Input2 value={syn} onChange={e=>setSyn(e.target.value)} placeholder="e.g. buyer, purchaser"/></OntField>
       <div style={{display:"flex",gap:10}}>
@@ -49013,7 +49013,7 @@ const OntEditorWizard = ({o, onClose, onSaved, onToast, onAsset}) => {
               {toolbar({addLabel:"Add relationship", onAdd:()=>setRelEdit("new"), disabled:draft.classes.length<2, bulkUi:<>
                 <div style={{width:170}}><SLSelect value="" placeholder="Set cardinality" onChange={e=>{ const v = e.target.value; if(!v) return; bulk(l=>apply(x=>({...x, rels:x.rels.map(r=>l.includes(r.id)?{...r,cardinality:v}:r)})), "Cardinality set"); }}
                   options={Object.entries(ONT.CARDINALITY).map(([v,l])=>({v,l}))}/></div>
-                <Btn small ghost onClick={()=>bulk(l=>apply(x=>({...x, rels:x.rels.filter(r=>!l.includes(r.id)), mappings:x.mappings.filter(m=>!(m.kind==="join" && l.includes(m.relId)))})), "Relationships removed")}>Delete</Btn></>})}
+                <Btn small ghost onClick={()=>bulk(l=>apply(x=>({...x, rels:x.rels.filter(r=>!l.includes(r.id)), mappings:x.mappings.filter(m=>!l.includes(m.relId))})), "Relationships removed")}>Delete</Btn></>})}
               <OntTable empty={draft.classes.length<2?"Add at least two classes first":q?"No relationships match":"No relationships yet"} onRow={r=>setRelEdit(r.r)}
                 cols={[{l:<AllCheck items={relRows.map(r=>r.id)}/>,w:"28px"},{l:"Source class"},{l:"Relationship"},{l:"Target class"},{l:"Inverse"},{l:"Cardinality"}]}
                 rows={relRows.map(r=>({key:r.id, r, cells:[<Check id={r.id}/>, nm(r.from), <span style={{fontWeight:600,color:T.text}}>{r.name}</span>, nm(r.to), r.inverse||"—", ONT.CARDINALITY[r.cardinality]||"—"]}))}/>
@@ -50137,7 +50137,6 @@ const OntIndividualDrawer = ({o, ind, onClose, onToast, apply}) => {
       {!isNew && <span style={{flex:1}}><Btn ghost onClick={()=>{ ap(x=>({...x, individuals:(x.individuals||[]).filter(y=>y.id!==d.id)})); onClose(); }}>Remove</Btn></span>}
       <Btn ghost onClick={onClose}>Cancel</Btn><Btn variant="primary" disabled={!!err} onClick={save}>{isNew?"Add":"Save"}</Btn></>}>
       <OntField label="Name"><Input2 value={d.name} onChange={e=>setD({...d,name:e.target.value})} placeholder="e.g. Shipped"/></OntField>
-      <OntField label="Identifier · IRI"><div style={{fontSize:12,color:T.textSub,fontFamily:"ui-monospace,monospace",padding:"8px 10px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8}}>{d.iri || (o.namespace ? `${o.namespace}${ONT.slug(d.name||"…")}` : "Assigned on save")}</div></OntField>
       <OntField label="Class"><SLSelect value={d.classId} onChange={e=>setD({...d,classId:e.target.value})} placeholder="Select a class" options={o.classes.map(c=>({v:c.id,l:c.name}))}/></OntField>
       <OntField label="Definition"><Input2 multiline rows={2} value={d.desc} onChange={e=>setD({...d,desc:e.target.value})}/></OntField>
       <label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,color:T.textSub}}><input type="checkbox" checked={!!d.deprecated} onChange={e=>setD({...d,deprecated:e.target.checked})}/> Deprecated</label>
@@ -50562,6 +50561,7 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
   // on top of this one. One object, one form, wherever you reach it from.
   const [metricOpen, setMetricOpen] = useState(false);
   const [fieldEdit,  setFieldEdit]  = useState(null);   // {field} | "new" | null
+  const [keyEdit,    setKeyEdit]    = useState(null);   // asset id whose key picker is open
 
   useEffect(()=>{ if(!open) return;
     setSec("identity"); setQ(""); setSrcF("all"); setDomF("all");
@@ -50616,7 +50616,7 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
     const r = slEntityForAsset(a, existingEntities);
     const ko = (d.keyOverrides||{})[r.entity.id];
     return {asset:a, created:r.created,
-      entity: ko ? {...r.entity, key:ko[0], keys:ko, keyStrong:false} : r.entity};
+      entity: ko ? {...r.entity, key:ko[0]||null, keys:ko, keyStrong:false, evidence: ko.length ? `${ko.join(" + ")} · chosen by hand` : r.entity.evidence} : r.entity};
   }).filter(Boolean);
   const entOf = (eid) => (derived.find(x=>x.entity.id===eid)||{}).entity;
 
@@ -50631,7 +50631,10 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
   const jPairs = (j) => { const a = j.fromKeys||[], b = j.toKeys||[]; const n = Math.max(a.length, b.length, 1);
     return Array.from({length:n}, (_,i)=>({from:a[i]||"", to:b[i]||""})); };
   const jFull  = (j) => jPairs(j).filter(p=>p.from && p.to);
-  const jCheckOf = (j) => { const f = jFull(j); return j.from && j.to && f.length ? slCheckJoin(entOf(j.from), f[f.length-1].from, entOf(j.to), f[f.length-1].to) : null; };
+  const jCheckOf = (j) => { const f = jFull(j); if(!(j.from && j.to && f.length)) return null;
+    const rs = f.map(x=>slCheckJoin(entOf(j.from), x.from, entOf(j.to), x.to));
+    const issues = [...new Set(rs.flatMap(r=>r.issues))];
+    return {ok: issues.length===0, issues, fanOut: rs.some(r=>r.fanOut)}; };
   const setJoin = (id, patch) => setD(p=>({...p, joins:p.joins.map(j=>j.id===id?{...j, ...patch}:j)}));
   const setJoinPairs = (id, pairs) => setJoin(id, {fromKeys:pairs.map(x=>x.from), toKeys:pairs.map(x=>x.to)});
   // Picking the right-hand table pre-fills the column pair when the left table has a
@@ -50692,6 +50695,7 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
          owners:[d.owner], stewards:[d.steward||d.owner], tags:[], terms:[], hierarchies:d.hierarchies||[],
          sync:{enabled:false, targets:[], frequency:"daily", onDrift:"notify"}},
     newEntities: derived.filter(x=>x.created).map(x=>x.entity),
+    keyPatches: derived.filter(x=>!x.created && (d.keyOverrides||{})[x.entity.id]).map(x=>x.entity),
     joins: finalJoins,
     entityIds: derived.map(x=>x.entity.id),
     // The roles chosen on the Fields step, turned into the dimensions and
@@ -50781,10 +50785,15 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
               <div style={{display:"flex",flexDirection:"column",gap:6}}>
                 {shown.map(a=>{
                   const on = d.assetIds.includes(a.id);
-                  const k  = slDetectKey(a.name);
+                  const dv = on ? derived.find(x=>x.asset.id===a.id) : null;
+                  const dk = dv ? slKeys(dv.entity) : ((slDetectKey(a.name)||{}).cols || []);
+                  const k  = dk.length ? {col: dk.join(", ")} : null;
+                  const keyOpen = on && dv && keyEdit===a.id;
+                  const setKeys = (cols) => setD(p=>({...p, keyOverrides:{...(p.keyOverrides||{}), [dv.entity.id]:cols}}));
                   return (
-                    <button key={a.id} onClick={()=>toggleAsset(a.id)}
-                      style={{display:"flex",alignItems:"center",gap:10,padding:"9px 12px",background:on?T.bgActive:T.bgElevated,border:`1px solid ${on?T.accent+"55":T.border}`,borderRadius:8,cursor:"pointer",textAlign:"left"}}>
+                    <div key={a.id}>
+                    <button onClick={()=>toggleAsset(a.id)}
+                      style={{width:"100%",boxSizing:"border-box",display:"flex",alignItems:"center",gap:10,padding:"9px 12px",background:on?T.bgActive:T.bgElevated,border:`1px solid ${on?T.accent+"55":T.border}`,borderRadius:8,cursor:"pointer",textAlign:"left"}}>
                       {chk(on)}
                       <div style={{flex:1,minWidth:0}}>
                         <div style={{display:"flex",alignItems:"center",gap:7,flexWrap:"wrap"}}>
@@ -50793,9 +50802,20 @@ const SLModelDrawer = ({open, model, onClose, onSave, existingEntities, existing
                         </div>
                         <div style={{fontSize:10.5,color:T.textMuted,marginTop:2}}>{a.db}</div>
                       </div>
-                      <div style={{width:150,flexShrink:0,fontSize:10.5,color:k?T.textSub:T.amber}}>{k ? `Key: ${k.col}` : "No primary key"}</div>
+                      <div onClick={e=>{ if(!on) return; e.stopPropagation(); setKeyEdit(keyOpen?null:a.id); }} title={on?"Choose the key columns":undefined}
+                        style={{width:150,flexShrink:0,fontSize:10.5,color:k?T.textSub:T.amber,textDecoration:on?"underline dotted":"none",cursor:on?"pointer":"inherit"}}>{k ? `Key: ${k.col}` : "No primary key"}</div>
                       <span style={{fontSize:10.5,color:T.textMuted,width:70,flexShrink:0}}>{a.domain}</span>
                     </button>
+                    {keyOpen && <div style={{margin:"4px 0 4px 30px",padding:"10px 12px",background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:8}}>
+                      <div style={{fontSize:11,fontWeight:600,color:T.textSub,marginBottom:6}}>Primary key · {a.name}</div>
+                      <div style={{display:"flex",flexWrap:"wrap",gap:5}}>
+                        {(SCHEMA[a.name]||[]).map(c=>{ const sel = dk.includes(c.name); return (
+                          <button key={c.name} onClick={()=>setKeys(sel ? dk.filter(x=>x!==c.name) : [...dk, c.name])}
+                            style={{fontSize:11,padding:"3px 9px",borderRadius:99,cursor:"pointer",fontFamily:"inherit",
+                              background:sel?T.accentDim:"transparent",border:`1px solid ${sel?T.accent+"66":T.border}`,color:sel?T.accent:T.textSub,fontWeight:sel?600:500}}>{c.name}</button>); })}
+                      </div>
+                    </div>}
+                    </div>
                   );
                 })}
               </div>
@@ -52667,7 +52687,7 @@ const SLRenameDrawer = ({open, kind, obj, term, onClose, onSave, onToast}) => {
                     {cols.map(c=>pill(c, c, d.keys.includes(c), ()=>toggleKey(c)))}
                   </div>
                   {d.keys.length===0 && <div style={{fontSize:11,color:T.amber,marginTop:6}}>
-                    No primary key — nothing can be counted at this grain and the model cannot be certified.
+                    A table needs a primary key.
                   </div>}
                 </SLField>
 
@@ -52747,9 +52767,10 @@ const SLRenameDrawer = ({open, kind, obj, term, onClose, onSave, onToast}) => {
           </div>}
         </div>
 
-        <div style={{flexShrink:0,padding:"13px 22px",borderTop:`1px solid ${T.border}`,display:"flex",justifyContent:"flex-end",gap:9,background:T.bg}}>
+        <div style={{flexShrink:0,padding:"13px 22px",borderTop:`1px solid ${T.border}`,display:"flex",justifyContent:"flex-end",alignItems:"center",gap:9,background:T.bg}}>
+          {kind==="entity" && d.keys.length===0 && <span style={{fontSize:11.5,color:T.amber,marginRight:"auto"}}>A table needs a primary key.</span>}
           <Btn ghost onClick={onClose}>Cancel</Btn>
-          <Btn variant="primary" disabled={!locked && !d.name.trim()}
+          <Btn variant="primary" disabled={(!locked && !d.name.trim()) || (kind==="entity" && d.keys.length===0)}
             onClick={()=>{ onSave(kind, obj, {name: locked ? obj.name : d.name.trim(), synonyms:d.synonyms,
               ...(kind==="entity" ? {keys:d.keys, key:d.keys[0]||null, uniqueKeys:d.uniqueKeys.filter(k=>k.length),
                                      filters:(d.filters||[]).filter(f=>f.col&&f.op)} : {})});
@@ -53509,9 +53530,14 @@ const SLDimFactDrawer = ({open, kind, field, lockEntity, entities, dims, facts, 
 
 // ── Metric detail. A drawer, not a page: a metric is read in the context of the model
 //    it belongs to, and one scroll with real headings beats five invented tab names.
-const SLMetricDrawer = ({metric, metrics, entities, rels, vendor, gTerms, onClose, onNav, onOpenMetric}) => {
+const SLMetricDrawer = ({metric, metrics, entities, rels, vendor, gTerms, onClose, onNav, onOpenMetric, me, owners, onAction}) => {
+  const [rejecting, setRejecting] = useState(false);
+  const [comment, setComment] = useState("");
+  useEffect(()=>{ setRejecting(false); setComment(""); }, [metric && metric.id, metric && metric.status]);
   if(!metric) return null;
   const m = metric;
+  const isOwner = (owners||[]).includes(me);
+  const canReview = m.status==="In Review" && isOwner && m.submittedBy!==me;
   const ent = entities.find(e=>e.id===m.entity);
   const copies = vendor.filter(v=>v.mappedTo===m.id);
   const term = m.termId ? gTerms.find(t=>t.id===m.termId) : null;
@@ -53541,7 +53567,7 @@ const SLMetricDrawer = ({metric, metrics, entities, rels, vendor, gTerms, onClos
 
           <Head>How it is calculated</Head>
           <div style={{border:`1px solid ${T.border}`,borderRadius:10,overflow:"hidden"}}>
-            {[["Primary key", ent?`${ent.key} — one row per ${ent.key} in ${ent.table}`:"—"],
+            {[["Primary key", ent?`${slPKText(ent)} — one row per ${slPKText(ent)} in ${ent.table}`:"—"],
               ["Time", m.timeDim?`${m.timeDim}, by ${m.timeGrain}`:"—"],
               ...(m.type==="simple"?[["Aggregation",`${m.agg} of ${m.col}`]]:[]),
               ...(m.formula?[["Formula",m.formula]]:[]),
@@ -53620,7 +53646,28 @@ const SLMetricDrawer = ({metric, metrics, entities, rels, vendor, gTerms, onClos
             </div>
           ))}
           {m.certifiedBy && <div style={{marginTop:10,fontSize:11.5,color:T.textMuted}}>Certified by <b style={{color:T.text}}>{m.certifiedBy}</b> on {m.certifiedAt}.</div>}
+          {m.status==="Rejected" && m.rejectComment && <div style={{marginTop:10,padding:"10px 12px",background:T.roseDim,border:`1px solid ${T.rose}35`,borderRadius:8,fontSize:11.5,color:T.textSub}}>
+            Rejected by <b style={{color:T.text}}>{m.rejectedBy}</b>: {m.rejectComment}</div>}
         </div>
+
+        {onAction && <div style={{flexShrink:0,padding:"13px 22px",borderTop:`1px solid ${T.border}`,background:T.bg}}>
+          {rejecting && <div style={{marginBottom:10}}>
+            <div style={{fontSize:11.5,fontWeight:600,color:T.textSub,marginBottom:5}}>Comment for the author <span style={{color:T.rose}}>*</span></div>
+            <textarea value={comment} onChange={e=>setComment(e.target.value)} rows={2}
+              style={{width:"100%",boxSizing:"border-box",fontFamily:"inherit",fontSize:12,padding:"8px 10px",borderRadius:8,border:`1px solid ${T.border}`,background:T.bgSurface,color:T.text,resize:"vertical"}}/>
+          </div>}
+          <div style={{display:"flex",alignItems:"center",justifyContent:"flex-end",gap:9}}>
+            {m.status==="In Review" && !canReview && <span style={{fontSize:11.5,color:T.textMuted,marginRight:"auto"}}>Awaiting approval</span>}
+            {canReview && !rejecting && <>
+              <Btn ghost onClick={()=>setRejecting(true)}>Reject</Btn>
+              <Btn variant="primary" onClick={()=>onAction("approve", m)}>Approve</Btn></>}
+            {canReview && rejecting && <>
+              <Btn ghost onClick={()=>{ setRejecting(false); setComment(""); }}>Cancel</Btn>
+              <Btn variant="primary" onClick={()=>{ if(!comment.trim()){ onAction("toast", "Add a comment for the author"); return; } onAction("reject", m, comment.trim()); }}>Reject</Btn></>}
+            {(m.status==="Draft" || m.status==="Rejected" || m.status==="Approved") && <Btn ghost onClick={()=>onAction("edit", m)}>Edit</Btn>}
+            {m.status==="Approved" && <Btn onClick={()=>onAction("deprecate", m)}>Deprecate</Btn>}
+          </div>
+        </div>}
       </div>
     </div>
   );
@@ -54734,6 +54781,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
   const [q,       setQ]       = useState("");
   const [confFilter, setConfFilter] = useState("all");
   const [builderOpen, setBuilderOpen] = useState(false);
+  const [editMetric,  setEditMetric]  = useState(null);
   const [mdlDrawer,   setMdlDrawer]   = useState(null);   // {model} — null model = create
   const [importOpen,  setImportOpen]  = useState(false);
   const [pubOpen,     setPubOpen]     = useState(false);
@@ -54813,8 +54861,38 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
 
   const addDimFact = (kind, obj) => setStore(prev=>({...prev,
     [kind==="dimension"?"dims":"facts"]: [...prev[kind==="dimension"?"dims":"facts"], obj]}));
-  const saveMetric = (m) => { setStore(prev=>({...prev, metrics:[...prev.metrics, {...m, model:selMdl}]})); setBuilderOpen(false);
+  const saveMetric = (m0) => {
+    let m = {...m0, model:m0.model||selMdl};
+    if(m.status==="In Review"){
+      // The "Registered in the Glossary" gate promises a term: link the one with this name, or create it.
+      const today = new Date().toISOString().slice(0,10);
+      const hit = _gtState.find(t=>t.id===m.termId) || _gtState.find(t=>String(t.term).toLowerCase()===m.name.trim().toLowerCase());
+      if(hit) m.termId = hit.id;
+      else {
+        const base = _gtState[0] || {};
+        const t = {id:"t_m"+Date.now().toString(36), term:m.name.trim(), abbr:"", glossary:base.glossary, category:base.category,
+          domain:m.domain, owner:m.owner, steward:m.steward||m.owner, linked:1, cert:"In Review", status:"In Review",
+          synonyms:[], conflictWith:null, deprecationReason:null, successorId:null, reviewedAt:null, proposedVersion:null,
+          auditLog:[{action:"Submitted for Review", by:slMe, at:today, note:`Created from metric ${m.name.trim()}`}],
+          definition:m.definition||"", termType:"Term"};
+        gtSet(prev=>[...prev, t]); m.termId = t.id;
+      }
+      m.submittedBy = slMe; m.submittedAt = today;
+    }
+    setStore(prev=>({...prev, metrics: prev.metrics.some(x=>x.id===m.id) ? prev.metrics.map(x=>x.id===m.id?m:x) : [...prev.metrics, m]}));
+    setBuilderOpen(false); setEditMetric(null);
     onToast && onToast(m.status==="In Review" ? `${m.name} published for approval` : `${m.name} saved as a draft`,"success"); };
+  const metricAction = (act, m, note) => {
+    if(act==="toast"){ onToast && onToast(m,"error"); return; }
+    if(act==="edit"){ setSelId(null); setEditMetric(m); setBuilderOpen(true); return; }
+    const today = new Date().toISOString().slice(0,10);
+    const patch = act==="approve"   ? {status:"Approved", certifiedBy:slMe, certifiedAt:today}
+                : act==="reject"    ? {status:"Rejected", rejectedBy:slMe, rejectComment:note}
+                : act==="deprecate" ? {status:"Deprecated"} : null;
+    if(!patch) return;
+    setStore(prev=>({...prev, metrics:prev.metrics.map(x=>x.id===m.id?{...x, ...patch}:x)}));
+    onToast && onToast(`${m.name} ${act==="approve"?"approved":act==="reject"?"rejected":"deprecated"}`,"success");
+  };
   const mapVendor = (vId, metricId) => {
     setStore(prev=>({...prev, vendor:prev.vendor.map(v=>v.id===vId?{...v, mappedTo:metricId, conformance:"drifted",
       note:"Newly claimed. Differences against the certified definition have not been reviewed yet."}:v)}));
@@ -54822,7 +54900,15 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
   // One save path for both, because they are the same operation: a model is its
   // identity, its tables, its joins and where it publishes, whether or not it
   // existed a moment ago.
-  const saveModel = ({isEdit, model, newEntities, joins, entityIds, newDims, newFacts, newMetrics}) => {
+  const saveModel = ({isEdit, model, newEntities, keyPatches, joins, entityIds, newDims, newFacts, newMetrics}) => {
+    if(isEdit){
+      const old = (_slState.models||[]).find(m=>m.id===model.id) || {};
+      const swap = (list, was, now) => { const l = (list||[]).filter(x=>x!==was && x!==now); return now ? [now, ...l] : l; };
+      model = {...model, owners:swap(old.owners, old.owner, model.owner), stewards:swap(old.stewards, old.steward, model.steward)};
+    }
+    // On edit the drawer was loaded with every field on these tables, so a column it no
+    // longer marks as a dimension or measure has had that role taken away.
+    const dropped = (x, list) => isEdit && entityIds.includes(x.entity) && !(list||[]).some(n=>n.entity===x.entity&&n.column===x.column);
     setStore(prev=>{
       const keptIds = new Set(joins.map(j=>j.id));
       // A join between two tables this model no longer contains is not this model's
@@ -54830,15 +54916,15 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
       const inScope = (r) => entityIds.includes(r.from) && entityIds.includes(r.to);
       return {...prev,
         models:   isEdit ? prev.models.map(m=>m.id===model.id?{...m,...model}:m) : [...prev.models, model],
-        entities: [...prev.entities, ...newEntities],
+        entities: [...prev.entities.map(e=>(keyPatches||[]).find(k=>k.id===e.id)||e), ...newEntities],
         rels:     [...prev.rels.filter(r=>!inScope(r) || keptIds.has(r.id)).map(r=>joins.find(j=>j.id===r.id)||r),
                    ...joins.filter(j=>!prev.rels.some(r=>r.id===j.id))],
         // Fields and metrics declared in the drawer. Anything already declared on the
         // same column wins — the drawer proposes, it does not overwrite what exists.
         // On edit, the drawer was loaded with the existing fields, so its version wins.
-        dims:    [...prev.dims.map(x=>{ const n = isEdit && (newDims||[]).find(d=>d.entity===x.entity&&d.column===x.column); return n ? {...x, ...n, id:x.id} : x; }),
+        dims:    [...prev.dims.filter(x=>!dropped(x, newDims)).map(x=>{ const n = isEdit && (newDims||[]).find(d=>d.entity===x.entity&&d.column===x.column); return n ? {...x, ...n, id:x.id} : x; }),
                   ...(newDims ||[]).filter(d=>!prev.dims .some(x=>x.entity===d.entity&&x.column===d.column))],
-        facts:   [...prev.facts.map(x=>{ const n = isEdit && (newFacts||[]).find(f=>f.entity===x.entity&&f.column===x.column); return n ? {...x, ...n, id:x.id} : x; }),
+        facts:   [...prev.facts.filter(x=>!dropped(x, newFacts)).map(x=>{ const n = isEdit && (newFacts||[]).find(f=>f.entity===x.entity&&f.column===x.column); return n ? {...x, ...n, id:x.id} : x; }),
                   ...(newFacts||[]).filter(f=>!prev.facts.some(x=>x.entity===f.entity&&x.column===f.column))],
         // On edit, the drawer holds the model's full metric list: replace, never append.
         metrics: [...prev.metrics.filter(m=>!(isEdit && m.model===model.id)), ...(newMetrics||[]).map(m=>({...m, model:model.id}))],
@@ -55032,8 +55118,13 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
 
             {tab==="config" && (()=>{
               const ctx = {mdl, ents:mEnts, rels:mRels, mets:mMetrics, dims:mDims, facts:mFacts};
-              const odoc = slOssieDoc(ctx);
-              const oerr = slOssieValidate(odoc);
+              // While the file is being edited, the bar checks the edited text, not the saved model.
+              const draftRead = yamlDraft!==null ? slParseYaml(yamlDraft) : null;
+              const draftBroken = !!(draftRead && draftRead.errors.length);
+              const odoc = draftRead && !draftBroken && draftRead.doc ? draftRead.doc : slOssieDoc(ctx);
+              const oerr = draftBroken
+                ? draftRead.errors.map(e=>({level:"error", path:(e&&e.path)||"file", msg:(e&&(e.msg||e.message))||String(e)}))
+                : slOssieValidate(odoc);
               const bad  = oerr.filter(e=>e.level==="error");
               const warn = oerr.filter(e=>e.level==="warning");
               const gaps = slOssieGaps(ctx);
@@ -55343,10 +55434,12 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
           onClose={()=>setDfKind(null)} onSave={(k,o)=>{addDimFact(k,o);setDfKind(null);}} onToast={onToast}/>
         <SLPublishDrawer open={pubOpen} onClose={()=>setPubOpen(false)} mdl={mdl} ents={mEnts} rels={mRels} mets={mMetrics}
           dims={mDims} facts={mFacts} onPublish={doPublish} onToast={onToast}/>
-        <SLBuilderDrawer open={builderOpen} onClose={()=>setBuilderOpen(false)} onSave={saveMetric} metrics={metrics}
+        <SLBuilderDrawer open={builderOpen} onClose={()=>{ setBuilderOpen(false); setEditMetric(null); }} onSave={saveMetric}
+          metrics={mMetrics.filter(x=>!editMetric || x.id!==editMetric.id)} entities={mEnts} initial={editMetric}
           dims={mDims} facts={mFacts} onToast={onToast}/>
         <SLMetricDrawer metric={sel} metrics={metrics} entities={entities} rels={rels} vendor={vendor} gTerms={gTerms}
-          onClose={()=>setSelId(null)} onNav={onNav}/>
+          onClose={()=>setSelId(null)} onNav={onNav} me={slMe}
+          owners={[...new Set([...(mdl.owners||[]), mdl.owner, sel&&sel.owner].filter(Boolean))]} onAction={metricAction}/>
       </div>
     );
   }
@@ -55354,7 +55447,7 @@ const SemanticLayerView = ({onToast, onNav, deepLinkModelId}) => {
   // ─────────────────────────────────────────────────────────────
   // MODEL LIST
   // ─────────────────────────────────────────────────────────────
-  const shown = models.filter(m=>!q||m.name.toLowerCase().includes(q.toLowerCase())||(m.desc||"").toLowerCase().includes(q.toLowerCase()));
+  const shown = models.filter(m=>!q||[m.name, m.desc, m.owner, ...(m.owners||[])].some(v=>String(v||"").toLowerCase().includes(q.toLowerCase())));
   const allDisagree = vendor.filter(v=>v.conformance==="drifted").length;
   return (
     <div className="fadeUp" style={{height:"100%",display:"flex",flexDirection:"column"}}>
