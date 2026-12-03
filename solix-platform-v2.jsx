@@ -31589,7 +31589,7 @@ const AgentsView = ({onAsset, onToast})=>{
             <tr key={a.id} style={aiTr}>
               <td style={akgTd}><span style={{display:"inline-flex",gap:6,alignItems:"center"}}><AiLink name={a.name} ai onAsset={onAsset}/>{m.native&&<AiNativePill/>}</span></td>
               <td style={akgTd}>{m.vendor}</td>
-              <td style={akgTd}>{m.native ? (sgwPrimary(_sgw).setup.placement==="hosted"?"Solix-hosted":"Your network") : "Third-party"}</td>
+              <td style={akgTd}>{m.native ? sgwPlaceLabel(sgwPrimary(_sgw).setup.placement) : "Third-party"}</td>
               <td style={akgTd}>{m.env}</td>
               <td style={akgTd}><span style={akgMono}>{m.endpoint}</span></td>
               <td style={akgTd}>{m.native ? (()=>{ const c = sgwPrimary(_sgw); const all = c.replicas.filter(r=>r.state!=="Revoked"); const ok = all.filter(r=>r.state==="Healthy").length;
@@ -31680,6 +31680,13 @@ const sgwPolLabel = k => (SGW_POLICY_DEFS[k]||{}).label || k;
 // configuration (gateways, routes, llm) is generated from it by sgwFromSetup.
 // Placement "network" = Solix-managed gateway in the customer's network (EDG is the control
 // plane; replicas enroll and poll outbound). Placement "hosted" = Solix runs it.
+// How EDG itself is deployed (?edg=saas in the URL shows the SaaS flow). With on-prem EDG the
+// gateway ships inside the EDG release as its own pods ("With EDG"): no install, no enrollment
+// token, upgraded with EDG. It stays separate pods so agents keep routing while EDG restarts,
+// and it is not EDG's own API gateway / ingress.
+const SGW_EDG_DEPLOY = (()=>{ try { return new URLSearchParams(window.location.search).get("edg")==="saas" ? "saas" : "onprem"; } catch(e){ return "onprem"; } })();
+const SGW_EDG_URL = region => SGW_EDG_DEPLOY==="onprem" ? "https://edg.corp.local" : `https://edg-${region}.solix.com`;
+const sgwPlaceLabel = p => p==="edg" ? "With EDG" : p==="hosted" ? "Solix-hosted" : SGW_EDG_DEPLOY==="onprem" ? "Another network" : "Your network";
 const SGW_STORES = [{v:"aws",l:"AWS Secrets Manager"},{v:"vault",l:"HashiCorp Vault"},{v:"k8s",l:"Kubernetes secrets"}];
 // Secrets that exist in the customer's store (network) or in the Solix vault (hosted).
 const SGW_VAULT = ["llm/openai-key","llm/anthropic-key","llm/gemini-key","mcp/oracle-hr-oauth","mcp/claims-token","mcp/snowflake-oauth","tls/agents-corp-local"];
@@ -31702,7 +31709,7 @@ const sgwBase = st => { const tls = sgwHttps(st); const port = st.placement==="h
   return `${tls?"https":"http"}://${sgwHost(st)||"gateway"}${(tls&&port==="443")||(!tls&&port==="80")||!port?"":":"+port}`; };
 
 const SGW_SETUP_SEED = {
-  name:"solix_ai_gateway_prod", env:"Production", region:"us-east-1", placement:"network",
+  name:"solix_ai_gateway_prod", env:"Production", region:"us-east-1", placement:SGW_EDG_DEPLOY==="onprem"?"edg":"network",
   host:"agents.corp.local", port:"443", tlsMode:"gateway", tlsSecret:"tls/agents-corp-local",
   secretStore:{provider:"aws", prefix:"solix/ai-gateway/"},
   idp:{required:true, issuer:SGW_IDP.issuer, audience:SGW_IDP.audience, jwks:SGW_IDP.jwks},
@@ -31781,6 +31788,9 @@ const sgwServes = (cfg, g) => { const on = refs => (refs||[]).some(r=>String(r).
 // section shows (solix-ai-gateway).
 const sgwMkReplica = (id, region, rev, extra={}) => ({id, region, version:SGW_RELEASE.current, identity:"mTLS certificate", enrolled:"2026-11-14",
   applied:rev, state:"Healthy", heartbeat:"just now", lastEvent:"—", buffer:"0%", gap:null, ...extra});
+// Gateway pods deployed by the EDG release (placement "edg").
+const sgwEdgPods = (region, n=2) => Array.from({length:n},(_,i)=>sgwMkReplica(`edg-gateway-${i}`, region, null, {identity:"Cluster service identity", enrolled:"2026-12-01", applied:null}));
+const SGW_ONPREM = SGW_SETUP_SEED.placement==="edg";
 let _sgw = {
   conns:[{
     id:"sgw-prod", setup:sgwClone(SGW_SETUP_SEED), applied:sgwClone(SGW_SEED), revision:12, created:"2026-11-14", token:null, upgrading:false,
@@ -31790,9 +31800,15 @@ let _sgw = {
       {rev:10, at:"2026-11-14 09:30", by:"maya.chen", summary:"Created solix_ai_gateway_prod", setup:sgwClone(SGW_SETUP_SEED)},
     ],
     replicas:[
+      ...(SGW_ONPREM ? [
+      sgwMkReplica("edg-gateway-0","us-east-1",12,{identity:"Cluster service identity", heartbeat:"12s ago", lastEvent:"14s ago", buffer:"0%"}),
+      sgwMkReplica("edg-gateway-1","us-east-1",12,{identity:"Cluster service identity", heartbeat:"9s ago",  lastEvent:"21s ago", buffer:"0%"}),
+      sgwMkReplica("edg-gateway-2","us-east-1",12,{identity:"Cluster service identity", state:"Disconnected", heartbeat:"14 min ago", lastEvent:"16 min ago", buffer:"38%", gap:"09:12–09:26 · 1,240 events buffered"}),
+      ] : [
       sgwMkReplica("sgw-use1-a","us-east-1",12,{heartbeat:"12s ago", lastEvent:"14s ago", buffer:"0%"}),
       sgwMkReplica("sgw-use1-b","us-east-1",12,{heartbeat:"9s ago",  lastEvent:"21s ago", buffer:"0%"}),
       sgwMkReplica("sgw-euw1-a","eu-west-1",12,{state:"Disconnected", heartbeat:"14 min ago", lastEvent:"16 min ago", buffer:"38%", gap:"09:12–09:26 · 1,240 events buffered"}),
+      ]),
     ],
   }],
   traffic:[],
@@ -32077,7 +32093,7 @@ const SgwSecretField = ({st, value, onChange, ph})=>{
 const SgwInstall = ({token, region})=>{
   const [tab, setTab] = useState("k8s");
   const t = token || "<enrollment-token>";
-  const edg = `https://edg-${region}.solix.com`;
+  const edg = SGW_EDG_URL(region);
   return (<div>
     <div style={{marginBottom:8}}><SegTabs active={tab} onChange={setTab} tabs={[{key:"k8s",label:"Kubernetes"},{key:"vm",label:"VM or container"}]}/></div>
     <SgwYamlBox maxHeight={180} text={tab==="k8s"
@@ -32098,7 +32114,7 @@ const SgwTokenRow = ({token, onRegenerate})=>{
   </SgwRow>);
 };
 const SgwRequirements = ({region})=>(<>
-  <SgwKV k="Outbound from gateway"><SgwUrl>edg-{region}.solix.com:443 (HTTPS)</SgwUrl></SgwKV>
+  <SgwKV k="Outbound from gateway"><SgwUrl>{SGW_EDG_URL(region).replace("https://","")}:443 (HTTPS)</SgwUrl></SgwKV>
   <SgwKV k="Inbound from Solix">None</SgwKV>
   <SgwKV k="Load balancer and DNS" last>Yours, in front of the replicas</SgwKV>
 </>);
@@ -32140,8 +32156,10 @@ const sgwReadiness = (st, replicas, checks) => {
   const dl = sgwDestList(st); const c = checks||{};
   return [
     hosted ? {l:"Solix-hosted replicas", ok:true, d:`2 replicas · ${st.region}`}
+      : st.placement==="edg" ? {l:"Gateway pods running", ok:live.length>0, warn:live.length===1, d:live.length?`${live.length} pod${live.length===1?" · no failover":"s"} in the EDG deployment`:"None"}
       : {l:"Replicas enrolled", ok:live.length>0, warn:live.length===1, d:live.length?`${live.length} replica${live.length===1?" · no failover":"s"}`:"None"},
-    {l:"Outbound connection to EDG", ok:hosted||live.length>0, d:hosted?"Managed by Solix":`edg-${st.region}.solix.com:443`},
+    st.placement==="edg" ? {l:"Connected to EDG", ok:live.length>0, d:"Cluster network"}
+      : {l:"Outbound connection to EDG", ok:hosted||live.length>0, d:hosted?"Managed by Solix":`${SGW_EDG_URL(st.region).replace("https://","")}:443`},
     {l:"Gateway URL responds", ok:!!sgwHost(st), d:`${sgwBase(st)}/healthz`},
     {l:"TLS certificate", ok:hosted||st.tlsMode!=="gateway"||sgwSecretFound(st,st.tlsSecret), warn:!hosted&&st.tlsMode==="none",
       d:hosted?"Managed by Solix":st.tlsMode==="lb"?"Ends at your load balancer":st.tlsMode==="none"?"None · traffic is unencrypted":st.tlsSecret},
@@ -32163,13 +32181,31 @@ const SgwDeployStep = ({st, set, replicas, token, onRegenerate, checking, onChec
   </SgwCard>
   <SgwCard title="Where it runs">
     <div style={{display:"flex",gap:12}}>
-      <SgwChoice on={st.placement==="network"} onClick={()=>set({placement:"network"})} title="Your network · Solix-managed"
-        sub="Reaches internal MCP servers and agents. Traffic stays in your network. One install; Solix manages it."/>
-      <SgwChoice on={st.placement==="hosted"} onClick={()=>set({placement:"hosted"})} title="Solix-hosted"
-        sub="No install. Public LLM providers and public MCP servers only."/>
+      {SGW_EDG_DEPLOY==="onprem" ? <>
+        <SgwChoice on={st.placement==="edg"} onClick={()=>set({placement:"edg"})} title="With EDG"
+          sub="Runs as its own pods in the EDG deployment. Nothing to install, enroll or upgrade separately."/>
+        <SgwChoice on={st.placement==="network"} onClick={()=>set({placement:"network"})} title="Another network · Solix-managed"
+          sub="For agents in a network EDG's cluster can't serve. One install, enrolled to EDG."/>
+      </> : <>
+        <SgwChoice on={st.placement==="network"} onClick={()=>set({placement:"network"})} title="Your network · Solix-managed"
+          sub="Reaches internal MCP servers and agents. Traffic stays in your network. One install; Solix manages it."/>
+        <SgwChoice on={st.placement==="hosted"} onClick={()=>set({placement:"hosted"})} title="Solix-hosted"
+          sub="No install. Public LLM providers and public MCP servers only."/>
+      </>}
     </div>
   </SgwCard>
-  {st.placement==="network" ? <>
+  {st.placement==="edg" ? <>
+    <SgwCard title="Gateway pods">
+      {replicas.length ? <SgwReplicaTable replicas={replicas} compact/> : <div style={{fontSize:12.5,color:T.textMuted}}>No gateway pods running</div>}
+      {replicas.length===1&&<div style={{fontSize:11.5,color:T.amber,marginTop:8}}>One replica · no failover. Run at least two.</div>}
+      <div style={{marginTop:10}}><SgwKV k="Replica count" last>Set in the EDG deployment · <span style={akgMono}>gateway.replicas</span> · default 2</SgwKV></div>
+    </SgwCard>
+    <SgwCard title="Network requirements">
+      <SgwKV k="To EDG">Cluster network</SgwKV>
+      <SgwKV k="Inbound from Solix">None</SgwKV>
+      <SgwKV k="Load balancer and DNS" last>Yours, in front of the gateway pods</SgwKV>
+    </SgwCard>
+  </> : st.placement==="network" ? <>
     <SgwCard title="Enrollment">
       <SgwTokenRow token={token} onRegenerate={onRegenerate}/>
     </SgwCard>
@@ -32192,7 +32228,7 @@ const SgwDeployStep = ({st, set, replicas, token, onRegenerate, checking, onChec
 const SgwEndpointStep = ({st, set})=>{
   const idp = patch => set({idp:{...st.idp, ...patch}});
   return (<>
-    {st.placement==="network" ? <SgwCard title="Where agents connect">
+    {st.placement!=="hosted" ? <SgwCard title="Where agents connect">
       <SgwGrid cols={3}>
         <div style={{gridColumn:"span 2"}}><SLField label="Hostname">{sgwIn(st.host, v=>set({host:v.trim()}), "agents.corp.local", true)}</SLField></div>
         <SLField label="Port">{sgwIn(st.port, v=>set({port:v.replace(/[^0-9]/g,"")}), "443", true)}</SLField>
@@ -32207,12 +32243,12 @@ const SgwEndpointStep = ({st, set})=>{
       <SgwKV k="TLS" last>Managed by Solix</SgwKV>
     </SgwCard>}
     <SgwCard title="Secret store">
-      {st.placement==="network" ? <SgwGrid>
+      {st.placement!=="hosted" ? <SgwGrid>
         <SLField label="Store"><SLSelect value={st.secretStore.provider} onChange={e=>set({secretStore:{...st.secretStore, provider:e.target.value}})} options={SGW_STORES}/></SLField>
         <SLField label="Path prefix">{sgwIn(st.secretStore.prefix, v=>set({secretStore:{...st.secretStore, prefix:v}}), "solix/ai-gateway/", true)}</SLField>
       </SgwGrid> : <SgwKV k="Store">Solix vault</SgwKV>}
       <SgwKV k="Example reference"><SgwUrl>{sgwSecretRef(st,"llm/openai-key")}</SgwUrl></SgwKV>
-      <SgwKV k="Secret values" last>{st.placement==="network"?"Read by the gateway in your network · never sent to Solix":"Encrypted in the Solix vault"}</SgwKV>
+      <SgwKV k="Secret values" last>{st.placement!=="hosted"?"Read by the gateway in your network · never sent to Solix":"Encrypted in the Solix vault"}</SgwKV>
     </SgwCard>
     <SgwCard title="Agent identity">
       <SgwToggleRow label="Require a workload token on every call" on={st.idp.required} onChange={()=>idp({required:!st.idp.required})} last={!st.idp.required}/>
@@ -32349,6 +32385,7 @@ const SgwControlsStep = ({st, set})=>{
     <SgwCard title="Configuration updates">
       <SgwRow last={st.placement==="hosted"}><span style={{flex:1,color:T.text}}>Check EDG for changes every</span><div style={{width:220}}><SLSelect value={c.pollSeconds} onChange={e=>ctl({pollSeconds:e.target.value})} options={["5","15","30","60"].map(v=>({v,l:`${v} seconds`}))}/></div></SgwRow>
       <SgwKV k="Revocation takes effect" last={st.placement==="hosted"}>Within {c.pollSeconds} seconds</SgwKV>
+      {st.placement==="edg"&&<SgwKV k="Gateway upgrades" last>With each EDG release</SgwKV>}
       {st.placement==="network"&&<>
         <SgwRow><span style={{flex:1,color:T.text}}>Gateway upgrades</span><div style={{width:220}}><SLSelect value={st.upgrades.mode} onChange={e=>set({upgrades:{...st.upgrades, mode:e.target.value}})} options={[{v:"auto",l:"Automatic · rolling"},{v:"approve",l:"Approve each version"}]}/></div></SgwRow>
         <SgwRow last><span style={{flex:1,color:T.text}}>Maintenance window</span><div style={{width:220}}><SLSelect value={st.upgrades.window} onChange={e=>set({upgrades:{...st.upgrades, window:e.target.value}})} options={SGW_WINDOWS}/></div></SgwRow>
@@ -32394,7 +32431,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
   const [st, setSt] = useState(()=>({...sgwClone(SGW_SETUP_SEED), name:"", host:"", tlsSecret:""}));
   const [parked, setParked] = useState({servers:[], agents:[]});
   const [tried, setTried] = useState(-1);
-  const [replicas, setReplicas] = useState([]);
+  const [replicas, setReplicas] = useState(()=>SGW_SETUP_SEED.placement==="edg" ? sgwEdgPods(SGW_SETUP_SEED.region) : []);
   const [token, setToken] = useState(()=>sgwNewToken());
   const [checking, setChecking] = useState(false);
   const [checks, setChecks] = useState(null);
@@ -32408,12 +32445,12 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
     if(patch.placement==="hosted" && st.placement!=="hosted"){
       const ps = n.servers.filter(x=>sgwIsInternal(x.url)), pa = n.agents.filter(x=>sgwIsInternal(x.url));
       setParked({servers:ps, agents:pa}); n = {...n, servers:n.servers.filter(x=>!ps.includes(x)), agents:n.agents.filter(x=>!pa.includes(x))}; }
-    if(patch.placement==="network" && st.placement==="hosted"){
+    if(patch.placement && patch.placement!=="hosted" && st.placement==="hosted"){
       n = {...n, servers:[...n.servers, ...parked.servers.filter(x=>!n.servers.some(y=>y.name===x.name))], agents:[...n.agents, ...parked.agents.filter(x=>!n.agents.some(y=>y.name===x.name))]};
       setParked({servers:[], agents:[]}); }
     setSt(n);
     if(["models","servers","agents","placement","secretStore","region"].some(k=>k in patch)) setChecks(null);
-    if("placement" in patch || "region" in patch) setReplicas([]); };
+    if("placement" in patch || "region" in patch) setReplicas(n.placement==="edg" ? sgwEdgPods(n.region) : []); };
   const nameTaken = sg.conns.some(c=>c.setup.name===st.name.trim());
   const liveReps = st.placement==="hosted" ? [] : replicas;
   const from = sgwCheckFrom(st, liveReps);
@@ -32424,16 +32461,17 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
   const runChecks = () => { setDChecking(true); setTimeout(()=>{ setChecks(sgwRunChecks(st, liveReps)); setDChecking(false); }, 1100); };
   const ready = sgwReadiness(st, liveReps, checks);
   const net = st.placement==="network";
+  const own = st.placement!=="hosted";
   const dl = sgwDestList(st);
   const failed = checks ? dl.filter(d=>checks[d.id]&&(!checks[d.id].reach||!checks[d.id].secretOk)) : [];
   // What still stops each step, in words the admin can act on.
   const missing = [
     [!st.name.trim()&&"Enter a connection name", nameTaken&&"Choose another name · this one is already used",
      net&&!replicas.length&&"Install the gateway with the command below, then click Check for replicas"],
-    [net&&!st.host&&"Enter the hostname agents will call", net&&!sgwNum(st.port)&&"Enter the port",
-     net&&st.tlsMode==="gateway"&&!st.tlsSecret&&"Enter the certificate's secret name, or set TLS to Ends at your load balancer",
-     net&&st.tlsMode==="gateway"&&st.tlsSecret&&!sgwSecretFound(st,st.tlsSecret)&&`Certificate ${st.tlsSecret} is not in ${sgwStoreLabel(st)}`,
-     net&&!st.secretStore.prefix&&"Enter the secret path prefix",
+    [own&&!st.host&&"Enter the hostname agents will call", own&&!sgwNum(st.port)&&"Enter the port",
+     own&&st.tlsMode==="gateway"&&!st.tlsSecret&&"Enter the certificate's secret name, or set TLS to Ends at your load balancer",
+     own&&st.tlsMode==="gateway"&&st.tlsSecret&&!sgwSecretFound(st,st.tlsSecret)&&`Certificate ${st.tlsSecret} is not in ${sgwStoreLabel(st)}`,
+     own&&!st.secretStore.prefix&&"Enter the secret path prefix",
      st.idp.required&&!st.idp.issuer.trim()&&"Enter the identity provider issuer", st.idp.required&&!st.idp.audience.trim()&&"Enter the audience",
      st.idp.required&&!/^https:\/\//.test(st.idp.jwks)&&"Enter the JWKS URL (https)"],
     [!dl.length&&"Add at least one LLM model, MCP server or agent", dl.length>0&&(!checks||dChecking)&&"Wait for the check from the gateway to finish",
@@ -32452,7 +32490,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
     const hosted = st.placement==="hosted";
     const reps = hosted ? [sgwMkReplica(`solix-${st.region}-a`, st.region, 1, {identity:"Solix-managed", enrolled:"2026-12-01", state:"Applying", applied:null}), sgwMkReplica(`solix-${st.region}-b`, st.region, 1, {identity:"Solix-managed", enrolled:"2026-12-01", state:"Applying", applied:null})]
       : replicas.map(r=>({...r, state:"Applying"}));
-    sgwSet(s=>({...s, conns:[...s.conns, {id, setup:sgwClone(st), applied:sgwFromSetup(st), revision:1, created:"2026-12-01", token:hosted?null:token, upgrading:false,
+    sgwSet(s=>({...s, conns:[...s.conns, {id, setup:sgwClone(st), applied:sgwFromSetup(st), revision:1, created:"2026-12-01", token:(hosted||st.placement==="edg")?null:token, upgrading:false,
       revisions:[{rev:1, at:sgwNow(), by:"you", summary:`Created ${st.name}`, setup:sgwClone(st)}], replicas:reps}]}));
     sgwRollout(id); setCreatedId(id);
   };
@@ -32484,13 +32522,13 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
           {created ? <>
             <div style={{padding:"16px 18px",background:"rgba(16,185,129,.06)",border:"1px solid rgba(16,185,129,.25)",borderRadius:12}}>
               <div style={{fontSize:14,fontWeight:700,color:"#10b981"}}>{created.setup.name} connected</div>
-              <div style={{fontSize:12,color:T.textSub,marginTop:4}}>Revision r{created.revision} · {created.setup.placement==="hosted"?"Solix-hosted":"Your network"} · {created.setup.env} · {created.setup.region}</div>
+              <div style={{fontSize:12,color:T.textSub,marginTop:4}}>Revision r{created.revision} · {sgwPlaceLabel(created.setup.placement)} · {created.setup.env} · {created.setup.region}</div>
             </div>
             <SgwCard title={`Replicas · r${created.revision}`}><SgwReplicaTable replicas={created.replicas} rev={created.revision} compact/></SgwCard>
             <SgwCard title="Endpoints for agents"><SgwEndpointList st={created.setup}/></SgwCard>
             <SgwCard title="Next">
               <SgwRow><span style={{flex:1}}>Register agents and bind their workload identity</span><Btn small variant="primary" onClick={()=>{ onDone(created.setup.name); nav&&nav("agents"); }}>Register an agent</Btn></SgwRow>
-              <SgwRow last><span style={{flex:1}}>Replicas, configuration, enrollment and upgrades</span><Btn small onClick={()=>onDone(created.setup.name)}>Manage in Connections</Btn></SgwRow>
+              <SgwRow last><span style={{flex:1}}>{created.setup.placement==="edg"?"Gateway pods, configuration and revisions":"Replicas, configuration, enrollment and upgrades"}</span><Btn small onClick={()=>onDone(created.setup.name)}>Manage in Connections</Btn></SgwRow>
             </SgwCard>
           </> : <>
             {tried===cur&&missing[cur].length>0&&<div style={{padding:"12px 14px",borderRadius:10,background:`${T.rose}0f`,border:`1px solid ${T.rose}55`}}>
@@ -32507,9 +32545,9 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
               </SgwCard>
               <SgwCard title="Summary">
                 <SgwKV k="Connection">{st.name} · {st.env} · {st.region}</SgwKV>
-                <SgwKV k="Runs in">{st.placement==="hosted"?"Solix-hosted":`Your network · ${replicas.map(r=>r.id).join(", ")}`}</SgwKV>
+                <SgwKV k="Runs in">{st.placement==="hosted"?"Solix-hosted":`${sgwPlaceLabel(st.placement)} · ${replicas.map(r=>r.id).join(", ")}`}</SgwKV>
                 <SgwKV k="Gateway URL"><SgwUrl>{sgwBase(st)}</SgwUrl></SgwKV>
-                <SgwKV k="Secrets">{sgwStoreLabel(st)}{st.placement==="network"?` · ${st.secretStore.prefix}`:""}</SgwKV>
+                <SgwKV k="Secrets">{sgwStoreLabel(st)}{st.placement!=="hosted"?` · ${st.secretStore.prefix}`:""}</SgwKV>
                 <SgwKV k="Agent identity">{st.idp.required?`${st.idp.issuer} · aud ${st.idp.audience}`:"Not required"}</SgwKV>
                 <SgwKV k="Controls">{[st.controls.admission&&"EDG approval",st.controls.quarantine&&"Tool quarantine",st.controls.promptGuard&&"Prompt guard",st.controls.rateLimit&&`${st.controls.rateLimit}/min`].filter(Boolean).join(" · ")||"None"}</SgwKV>
                 <SgwKV k="If EDG is unreachable" last>{`${st.controls.offlineHours} h on last configuration, then ${st.controls.offlineAction==="block"?"block":"allow and log"} · buffer ${st.controls.bufferHours} h`}</SgwKV>
@@ -32541,6 +32579,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
 const SgwConnectionDrawer = ({id, onClose, onToast})=>{
   const sg = useSgw(); const c = sgwConn(sg, id);
   const hosted = c && c.setup.placement==="hosted";
+  const withEdg = c && c.setup.placement==="edg";
   const [tab, setTab] = useState("overview");
   const [sub, setSub] = useState("endpoint");
   const [draft, setDraft] = useState(()=>c?sgwClone(c.setup):null);
@@ -32575,7 +32614,7 @@ const SgwConnectionDrawer = ({id, onClose, onToast})=>{
     });
     toast(`Upgrading ${order.length} replica${order.length===1?"":"s"} to ${SGW_RELEASE.latest}`);
   };
-  const tabs = [{key:"overview",label:"Overview"},{key:"configuration",label:"Configuration"},...(hosted?[]:[{key:"enrollment",label:"Enrollment"}]),{key:"upgrades",label:"Upgrades"},{key:"revisions",label:"Revisions"}];
+  const tabs = [{key:"overview",label:"Overview"},{key:"configuration",label:"Configuration"},...(hosted||withEdg?[]:[{key:"enrollment",label:"Enrollment"}]),{key:"upgrades",label:"Upgrades"},{key:"revisions",label:"Revisions"}];
   return (
     <div onClick={onClose} style={{position:"fixed",inset:0,background:"rgba(0,0,0,.45)",zIndex:900,display:"flex",justifyContent:"flex-end"}}>
       <div onClick={e=>e.stopPropagation()} className="slideInRight" style={{background:T.bgSurface,width:980,maxWidth:"100vw",height:"100%",display:"flex",flexDirection:"column",borderLeft:`1px solid ${T.border}`,boxShadow:"-24px 0 80px rgba(0,0,0,.45)"}}>
@@ -32584,7 +32623,7 @@ const SgwConnectionDrawer = ({id, onClose, onToast})=>{
             <div style={{width:34,height:34,borderRadius:9,overflow:"hidden"}}>{CONNECTOR_LOGOS.solixgateway(34)}</div>
             <div style={{flex:1,minWidth:0}}>
               <div style={{fontSize:15,fontWeight:700,color:T.text}}>{c.setup.name}</div>
-              <div style={{fontSize:12,color:T.textMuted,marginTop:2}}>Solix AI Gateway · {hosted?"Solix-hosted":"Your network"} · {c.setup.env} · {c.setup.region} · r{c.revision}</div>
+              <div style={{fontSize:12,color:T.textMuted,marginTop:2}}>Solix AI Gateway · {sgwPlaceLabel(c.setup.placement)} · {c.setup.env} · {c.setup.region} · r{c.revision}</div>
             </div>
             <HealthBadge health={health} status={health==="degraded"?"warning":health==="disconnected"?"disconnected":"connected"}/>
             <button onClick={onClose} aria-label="Close" style={{width:32,height:32,borderRadius:8,background:T.bgHover,border:`1px solid ${T.border}`,color:T.textMuted,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>{Ic.x(12)}</button>
@@ -32629,7 +32668,11 @@ const SgwConnectionDrawer = ({id, onClose, onToast})=>{
             </SgwCard>
           </>}
           {tab==="upgrades"&&<>
-            {hosted ? <SgwCard title="Upgrades"><SgwKV k="Managed by Solix" last>Version {c.replicas[0]?.version} · upgraded in place without downtime</SgwKV></SgwCard> : <>
+            {hosted ? <SgwCard title="Upgrades"><SgwKV k="Managed by Solix" last>Version {c.replicas[0]?.version} · upgraded in place without downtime</SgwKV></SgwCard>
+            : withEdg ? <>
+              <SgwCard title="Upgrades"><SgwKV k="Upgraded with EDG" last>Version {[...new Set(c.replicas.filter(r=>r.state!=="Revoked").map(r=>r.version))].join(", ")} · gateway pods roll one at a time during each EDG upgrade</SgwKV></SgwCard>
+              <SgwCard title="Gateway pods"><SgwReplicaTable replicas={c.replicas} rev={c.revision} compact/></SgwCard>
+            </> : <>
               <SgwCard title="Version">
                 <SgwKV k="Running">{[...new Set(c.replicas.filter(r=>r.state!=="Revoked").map(r=>r.version))].join(", ")}</SgwKV>
                 <SgwKV k="Latest">{SGW_RELEASE.latest} · {SGW_RELEASE.notes.join(" · ")}</SgwKV>
@@ -67712,7 +67755,7 @@ const SettingsView = ({onToast})=>{
 
   // derived
   sgwSt.conns.forEach(c=>SERVICES.push({id:c.id, name:c.setup.name, displayName:c.setup.name, type:"AI", category:"AI Gateway", icon:"bot", color:"#ee2424",
-    status:sgwHealth(c)==="degraded"?"warning":sgwHealth(c)==="disconnected"?"disconnected":"connected", health:sgwHealth(c), lastRun:"Live", nextRun:"—", schedule:c.setup.placement==="hosted"?"Solix-hosted":"Your network",
+    status:sgwHealth(c)==="degraded"?"warning":sgwHealth(c)==="disconnected"?"disconnected":"connected", health:sgwHealth(c), lastRun:"Live", nextRun:"—", schedule:sgwPlaceLabel(c.setup.placement),
     assets:{total:0}, sgw:true}));
   useEffect(()=>{ if(_svcJump){ const s = SERVICES.find(x=>x.displayName===_svcJump.name); if(s) setSvcSel(s.id); } },[]);
   const selSvc = svcSel ? SERVICES.find(s=>s.id===svcSel) : null;
