@@ -31375,7 +31375,7 @@ const McpToolDeclared = ({name})=>{
       {sc.in.map(([n,t,r])=><tr key={n} style={aiTr}><td style={akgTd}><span style={akgMono}>{n}</span></td><td style={akgTd}>{t}</td><td style={akgTd}>{r?"Yes":"No"}</td></tr>)}
     </AiTable>
     <div style={{marginTop:10,fontSize:12,color:T.textSub}}>Output fields · {sc.out.map(o=><span key={o} style={{...akgMono,marginRight:8,color:(sc.added||[]).includes(o)?T.rose:T.textSub}}>{(sc.added||[]).includes(o)?"+ ":""}{o}</span>)}</div>
-    {(sc.added||[]).length>0&&<div style={{fontSize:11.5,color:T.rose,marginTop:6}}>Schema changed since the tool was approved · new output field {sc.added.join(", ")}</div>}
+    {(sc.added||[]).length>0&&<div style={{fontSize:11.5,color:T.rose,marginTop:6}}>Schema changed since the previous listing · new output field {sc.added.join(", ")}</div>}
   </div></Card2>);
 };
 
@@ -32183,31 +32183,21 @@ const SgwDeployStep = ({st, set, replicas, token, onRegenerate, checking, onChec
     </SgwGrid>
     {nameTaken&&<div style={{fontSize:11.5,color:T.rose}}>A connection with this name exists</div>}
   </SgwCard>
+  {/* Placement is fixed, not a choice: Solix manages the gateway either way. */}
   <SgwCard title="Where it runs">
-    <div style={{display:"flex",gap:12}}>
-      {SGW_EDG_DEPLOY==="onprem" ? <>
-        <SgwChoice on={st.placement==="edg"} onClick={()=>set({placement:"edg"})} title="With EDG"
-          sub="Runs as its own pods in the EDG deployment. Nothing to install, enroll or upgrade separately."/>
-        <SgwChoice on={st.placement==="network"} onClick={()=>set({placement:"network"})} title="Another network · Solix-managed"
-          sub="For agents in a network EDG's cluster can't serve. One install, enrolled to EDG."/>
-      </> : <>
-        <SgwChoice on={st.placement==="network"} onClick={()=>set({placement:"network"})} title="Your network · Solix-managed"
-          sub="Reaches internal MCP servers and agents. Traffic stays in your network. One install; Solix manages it."/>
-        <SgwChoice on={st.placement==="hosted"} onClick={()=>set({placement:"hosted"})} title="Solix-hosted"
-          sub="No install. Public LLM providers and public MCP servers only."/>
-      </>}
-    </div>
+    <SgwKV k="Placement">{sgwPlaceLabel(st.placement)}</SgwKV>
+    <SgwKV k="Managed by" last>Solix</SgwKV>
   </SgwCard>
   {st.placement==="edg" ? <>
     <SgwCard title="Gateway pods">
       {replicas.length ? <SgwReplicaTable replicas={replicas} compact/> : <div style={{fontSize:12.5,color:T.textMuted}}>No gateway pods running</div>}
-      {replicas.length===1&&<div style={{fontSize:11.5,color:T.amber,marginTop:8}}>One replica · no failover. Run at least two.</div>}
-      <div style={{marginTop:10}}><SgwKV k="Replica count" last>Set in the EDG deployment · <span style={akgMono}>gateway.replicas</span> · default 2</SgwKV></div>
+      {replicas.length===1&&<div style={{fontSize:11.5,color:T.amber,marginTop:8}}>Single replica · no failover</div>}
+      <div style={{marginTop:10}}><SgwKV k="Replica count" last>{replicas.length} · <span style={akgMono}>gateway.replicas</span></SgwKV></div>
     </SgwCard>
     <SgwCard title="Network requirements">
       <SgwKV k="To EDG">Cluster network</SgwKV>
       <SgwKV k="Inbound from Solix">None</SgwKV>
-      <SgwKV k="Load balancer and DNS" last>Yours, in front of the gateway pods</SgwKV>
+      <SgwKV k="Load balancer and DNS" last>Customer-managed</SgwKV>
     </SgwCard>
   </> : st.placement==="network" ? <>
     <SgwCard title="Enrollment">
@@ -32219,7 +32209,7 @@ const SgwDeployStep = ({st, set, replicas, token, onRegenerate, checking, onChec
       {replicas.length===0
         ? <div style={{fontSize:12.5,color:T.textMuted}}>{checking?"Waiting for replicas to enroll…":"No replicas enrolled"}</div>
         : <SgwReplicaTable replicas={replicas} compact/>}
-      {replicas.length===1&&<div style={{fontSize:11.5,color:T.amber,marginTop:8}}>One replica · no failover. Run at least two.</div>}
+      {replicas.length===1&&<div style={{fontSize:11.5,color:T.amber,marginTop:8}}>Single replica · no failover</div>}
     </SgwCard>
   </> : <SgwCard title="Solix-hosted">
     <SgwKV k="Gateway URL"><SgwUrl>{sgwBase(st)}</SgwUrl></SgwKV>
@@ -32252,7 +32242,7 @@ const SgwEndpointStep = ({st, set})=>{
         <SLField label="Path prefix">{sgwIn(st.secretStore.prefix, v=>set({secretStore:{...st.secretStore, prefix:v}}), "solix/ai-gateway/", true)}</SLField>
       </SgwGrid> : <SgwKV k="Store">Solix vault</SgwKV>}
       <SgwKV k="Example reference"><SgwUrl>{sgwSecretRef(st,"llm/openai-key")}</SgwUrl></SgwKV>
-      <SgwKV k="Secret values" last>{st.placement!=="hosted"?"Read by the gateway in your network · never sent to Solix":"Encrypted in the Solix vault"}</SgwKV>
+      <SgwKV k="Secret values" last>{st.placement!=="hosted"?"Customer store only · not sent to Solix":"Encrypted in the Solix vault"}</SgwKV>
     </SgwCard>
     <SgwCard title="Agent identity">
       <SgwToggleRow label="Require a workload token on every call" on={st.idp.required} onChange={()=>idp({required:!st.idp.required})} last={!st.idp.required}/>
@@ -32262,7 +32252,7 @@ const SgwEndpointStep = ({st, set})=>{
           <SLField label="Audience">{sgwIn(st.idp.audience, v=>idp({audience:v}), "solix-ai-gateway", true)}</SLField>
         </SgwGrid>
         <SLField label="JWKS URL">{sgwIn(st.idp.jwks, v=>idp({jwks:v}), "https://idp.corp.local/.well-known/jwks.json", true)}</SLField>
-      </div> : <div style={{fontSize:11.5,color:T.amber,marginTop:8}}>Calls will be unattributed: no agent can be identified</div>}
+      </div> : <div style={{fontSize:11.5,color:T.amber,marginTop:8}}>All calls unattributed</div>}
     </SgwCard>
   </>);
 };
@@ -32345,7 +32335,7 @@ const SgwDestinationsStep = ({st, set, checks, checking, onCheck, from, parked})
         <span style={{flex:1,minWidth:0}}><SgwUrl>{m.apiKey?sgwSecretRef(st,m.apiKey):`Cloud identity · ${m.region}`}</SgwUrl></span>
         {result(`llm/${m.name}`)}
         <SgwIconBtn icon={Ic.trash(13)} title={`Remove ${m.name}`} onClick={()=>del("models",m)}/></SgwRow>))}
-      {st.models.length>0&&<div style={{fontSize:11.5,color:T.textMuted,marginTop:8,lineHeight:1.7}}>Agents name the model in the request · OpenAI format <SgwUrl>{base}/v1/chat/completions</SgwUrl> · Anthropic format <SgwUrl>{base}/v1/messages</SgwUrl></div>}
+      {st.models.length>0&&<div style={{marginTop:8}}><SgwKV k="OpenAI format"><SgwUrl>{base}/v1/chat/completions</SgwUrl></SgwKV><SgwKV k="Anthropic format" last><SgwUrl>{base}/v1/messages</SgwUrl></SgwKV></div>}
       {addForm("model")}
     </SgwCard>
     <SgwCard title={`MCP servers · ${st.servers.length}`} action={<Btn small ghost icon={Ic.plus(11)} onClick={()=>openAdd("server")}>Add server</Btn>}>
@@ -32381,14 +32371,14 @@ const SgwControlsStep = ({st, set})=>{
       <SgwRow last><span style={{flex:1,color:T.text}}>Requests per minute per agent</span>{numIn("rateLimit","No limit")}</SgwRow>
     </SgwCard>}
     <SgwCard title="If EDG is unreachable">
-      <SgwRow><span style={{flex:1,color:T.text}}>Keep running on the last configuration for (hours)</span>{numIn("offlineHours","24")}</SgwRow>
+      <SgwRow><span style={{flex:1,color:T.text}}>Last-known configuration (hours)</span>{numIn("offlineHours","24")}</SgwRow>
       <SgwRow><span style={{flex:1,color:T.text}}>After that</span><div style={{width:220}}><SLSelect value={c.offlineAction} onChange={e=>ctl({offlineAction:e.target.value})} options={[{v:"block",l:"Block calls"},{v:"allow",l:"Allow and log"}]}/></div></SgwRow>
-      <SgwRow><span style={{flex:1,color:T.text}}>Buffer events for (hours)</span>{numIn("bufferHours","1")}</SgwRow>
-      <SgwRow last><span style={{flex:1,color:T.text}}>When the buffer is full</span><div style={{width:220}}><SLSelect value={c.bufferFull} onChange={e=>ctl({bufferFull:e.target.value})} options={[{v:"route",l:"Keep routing · record the gap"},{v:"block",l:"Block calls"}]}/></div></SgwRow>
+      <SgwRow><span style={{flex:1,color:T.text}}>Event buffer (hours)</span>{numIn("bufferHours","1")}</SgwRow>
+      <SgwRow last><span style={{flex:1,color:T.text}}>Buffer full</span><div style={{width:220}}><SLSelect value={c.bufferFull} onChange={e=>ctl({bufferFull:e.target.value})} options={[{v:"route",l:"Keep routing · record the gap"},{v:"block",l:"Block calls"}]}/></div></SgwRow>
     </SgwCard>
     <SgwCard title="Configuration updates">
-      <SgwRow last={st.placement==="hosted"}><span style={{flex:1,color:T.text}}>Check EDG for changes every</span><div style={{width:220}}><SLSelect value={c.pollSeconds} onChange={e=>ctl({pollSeconds:e.target.value})} options={["5","15","30","60"].map(v=>({v,l:`${v} seconds`}))}/></div></SgwRow>
-      <SgwKV k="Revocation takes effect" last={st.placement==="hosted"}>Within {c.pollSeconds} seconds</SgwKV>
+      <SgwRow last={st.placement==="hosted"}><span style={{flex:1,color:T.text}}>Poll interval</span><div style={{width:220}}><SLSelect value={c.pollSeconds} onChange={e=>ctl({pollSeconds:e.target.value})} options={["5","15","30","60"].map(v=>({v,l:`${v} seconds`}))}/></div></SgwRow>
+      <SgwKV k="Revocation latency" last={st.placement==="hosted"}>≤ {c.pollSeconds} s</SgwKV>
       {st.placement==="edg"&&<SgwKV k="Gateway upgrades" last>With each EDG release</SgwKV>}
       {st.placement==="network"&&<>
         <SgwRow><span style={{flex:1,color:T.text}}>Gateway upgrades</span><div style={{width:220}}><SLSelect value={st.upgrades.mode} onChange={e=>set({upgrades:{...st.upgrades, mode:e.target.value}})} options={[{v:"auto",l:"Automatic · rolling"},{v:"approve",l:"Approve each version"}]}/></div></SgwRow>
@@ -32512,7 +32502,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
             <div style={{width:34,height:34,borderRadius:9,overflow:"hidden"}}>{CONNECTOR_LOGOS.solixgateway(34)}</div>
             <div>
               <div style={{fontSize:15,fontWeight:700,color:T.text,lineHeight:1.2}}>Add Connection · Solix AI Gateway</div>
-              <div style={{fontSize:12,color:T.textMuted,marginTop:2}}>Route agents' LLM, MCP and A2A traffic through a gateway governed by EDG</div>
+              <div style={{fontSize:12,color:T.textMuted,marginTop:2}}>LLM · MCP · A2A</div>
             </div>
           </div>
           <button onClick={onClose} aria-label="Close" style={{width:32,height:32,borderRadius:8,background:T.bgHover,border:`1px solid ${T.border}`,color:T.textMuted,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>{Ic.x(12)}</button>
@@ -32531,7 +32521,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
             <SgwCard title={`Replicas · r${created.revision}`}><SgwReplicaTable replicas={created.replicas} rev={created.revision} compact/></SgwCard>
             <SgwCard title="Endpoints for agents"><SgwEndpointList st={created.setup}/></SgwCard>
             <SgwCard title="Next">
-              <SgwRow><span style={{flex:1}}>Register agents and bind their workload identity</span><Btn small variant="primary" onClick={()=>{ onDone(created.setup.name); nav&&nav("agents"); }}>Register an agent</Btn></SgwRow>
+              <SgwRow><span style={{flex:1}}>Agents</span><Btn small variant="primary" onClick={()=>{ onDone(created.setup.name); nav&&nav("agents"); }}>Register an agent</Btn></SgwRow>
               <SgwRow last><span style={{flex:1}}>{created.setup.placement==="edg"?"Gateway pods, configuration and revisions":"Replicas, configuration, enrollment and upgrades"}</span><Btn small onClick={()=>onDone(created.setup.name)}>Manage in Connections</Btn></SgwRow>
             </SgwCard>
           </> : <>
@@ -57116,7 +57106,7 @@ const scopeFor = (v) => CONNECTOR_SCOPE[connIdFrom(v)] || DEFAULT_CONNECTOR_SCOP
 const ADD_SERVICE_CONNECTORS = {
   AI: {
     color:"#c026d3", icon:"bot",
-    desc:"The Solix AI Gateway. Agents send their LLM, MCP and A2A calls through it; EDG catalogs every agent, MCP server and tool from that traffic and enforces EDG policies on every call.",
+    desc:"The Solix AI Gateway. Agents send their LLM, MCP and A2A calls through it; EDG catalogs every agent, MCP server and tool from that traffic and identifies the agent behind every call.",
     connectors:[
       {id:"solixgateway", name:"Solix AI Gateway", logo:"\u26e9\ufe0f", color:"#ee2424", desc:"Native · routes agents' LLM, MCP and A2A traffic under EDG policies"},
     ],
