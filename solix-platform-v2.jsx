@@ -1897,7 +1897,7 @@ const AGENT_META = {
       {asset:"orders",       configured:false, observed:_obs(430,"6h ago"),  via:"snowflake.run_sql"},
     ]},
   "Support Triage Agent":{platform:"Custom · LangGraph", model:"GPT-4o", identity:"Delegated · end user",
-    gateway:AI_NATIVE_GW, firstSeen:"2026-11-20", lastActive:"20 min ago · refused",
+    gateway:AI_NATIVE_GW, firstSeen:"2026-11-20", lastActive:"20 min ago",
     purpose:{text:"Support ticket routing", personalData:false},
     decisions7d:{allowed:0, masked:0, blocked:14},
     tools:["snowflake.run_sql"],
@@ -2030,6 +2030,9 @@ const AIGW_ACTION = {
   masked: {l:"Masked",  c:"#d97706"},
   blocked:{l:"Blocked", c:"#e11d48"},
 };
+// Phase 1 = identify and discover agents only. Runtime rules (admission, masking, quarantine,
+// prompt guard, rate limits) and the Decisions log come in a later phase: flip this to bring them back.
+const AIGW_RULES_ON = false;
 const AIGW_RULES = [
   {id:"gw-admit", action:"blocked", setting:"admission", name:"Only agents approved in EDG are routed"},
   {id:"gw-mask",  action:"masked",  policy:"p-P-MASK", tid:"P-MASK", name:"PII columns are masked for agents whose purpose is not approved for personal data"},
@@ -2054,7 +2057,7 @@ const AIGW_DECISIONS = [
 // Gateway settings (Settings › AI › AI Gateway) and live quarantine state.
 let _aigw = {
   settings:{enabled:true, admission:true, quarantine:true, failMode:"closed", traffic:"mcp", retention:"90", storage:"metadata"},
-  quarantined: Object.fromEntries(Object.entries(MCP_TOOL_META).filter(([,m])=>m.quarantine).map(([t,m])=>[t,m.quarantine])),
+  quarantined: !AIGW_RULES_ON ? {} : Object.fromEntries(Object.entries(MCP_TOOL_META).filter(([,m])=>m.quarantine).map(([t,m])=>[t,m.quarantine])),
 };
 const _aigwSubs = new Set();
 const aigwSet = (fn) => { _aigw = fn(_aigw); _aigwSubs.forEach(f=>f()); };
@@ -2069,7 +2072,7 @@ const AI_ASSETS = (()=>{
   const base = (name,type,gw,x) => ({id:id++, name, type, cert:"Approved", quality:0, usage:"", updated:"1h ago",
     tier:2, rows:"—", size:"—", tags:[], ...conn(gw), ...x});
   out.push(base(AI_NATIVE_GW,"AI Gateway",AI_NATIVE_GW,{domain:"Platform", owner:"james.oh", owners:["james.oh"], steward:"james.oh", stewards:["james.oh"],
-    db:"Solix AI Gateway · Production", description:"Solix AI Gateway. Every agent's LLM, MCP and A2A calls go through it; it routes only agents approved in EDG and applies the runtime rules from the Policies section."}));
+    db:"Solix AI Gateway · Production", description:"Solix AI Gateway. Every agent's LLM, MCP and A2A calls go through it, so EDG can identify each agent and discover the ones nobody registered."}));
   const SERVER_OWNER = {"snowflake-mcp":["maya.chen","Commerce"], "oracle-hr-mcp":["james.oh","Platform"], "ecs-docs-mcp":["sarah.kim","Finance"], "databricks-uc-mcp":["priya.nair","ML"]};
   Object.entries(MCP_SERVER_META).forEach(([n,m])=>{ const [o,d] = SERVER_OWNER[n];
     out.push(base(n,"MCP Server",m.gateway,{domain:d, owner:o, owners:[o], steward:o, stewards:[o], db:`${m.gateway} · ${n}`,
@@ -2108,6 +2111,7 @@ const aiUseSrc = u => u.observed ? (u.configured ? "Configured · Observed" : "O
 // Admission at the native gateway: an agent is routed only once it is Approved in EDG.
 // Third-party gateways decide nothing, so there is no admission to report.
 const aiAdmission = (name, cert) => {
+  if(!AIGW_RULES_ON) return null;
   const m = AGENT_META[name]; if(!m || !aiIsNative(m.gateway)) return null;
   if(!_aigw.settings.admission) return {ok:true, l:"Routed", reason:"Admission check off"};
   const st = cert || (aiAiAsset(name)||{}).cert || "Draft";
@@ -31109,11 +31113,11 @@ const AiOverview = ({asset,data,setData,onToast,onNav})=>{
           <SH title="Agent"/>
           <DbtProps rows={[["Platform",m.platform],["Model",m.model],["Identity",m.identity],
             ["Gateway",<span style={{display:"inline-flex",gap:6,alignItems:"center"}}>{m.gateway}{aiIsNative(m.gateway)&&<AiNativePill/>}</span>],
-            ["Purpose",m.purpose?`${m.purpose.text} · ${m.purpose.personalData?"approved for personal data":"not approved for personal data"}`:"—"],
-            ["Gateway access",adm?adm.l:"Not controlled by EDG"],
+            ["Purpose",m.purpose?(AIGW_RULES_ON?`${m.purpose.text} · ${m.purpose.personalData?"approved for personal data":"not approved for personal data"}`:m.purpose.text):"—"],
+            ...(adm?[["Gateway access",adm.l]]:[]),
             ["First seen",m.firstSeen],["Last active",m.lastActive],["Calls · 7 days",aiCalls(calls)],["Tools",m.tools.length]]}/>
         </div></Card2>
-        {d7&&<Card2><div style={{padding:"14px 16px"}}>
+        {AIGW_RULES_ON&&d7&&<Card2><div style={{padding:"14px 16px"}}>
           <SH title="Gateway decisions" sub={AI_GATEWAY_META[m.gateway]?.window}/>
           <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8}}>
             {Object.keys(AIGW_ACTION).map(k=><AiStat key={k} l={AIGW_ACTION[k].l} v={aiCalls(d7[k])} c={d7[k]&&k!=="allowed"?AIGW_ACTION[k].c:null}/>)}
@@ -31161,7 +31165,7 @@ const AiOverview = ({asset,data,setData,onToast,onNav})=>{
         <Card2><div style={{padding:"14px 16px"}}>
           <SH title="MCP server"/>
           <DbtProps rows={[["Gateway",m.gateway],["Transport",m.transport],["Endpoint",m.endpoint],["Authentication",m.auth],
-            ["Connection",m.conn],["Tools",m.tools.length],["Quarantined tools",m.tools.filter(x=>gw.quarantined[x]).length],
+            ["Connection",m.conn],["Tools",m.tools.length],...(AIGW_RULES_ON?[["Quarantined tools",m.tools.filter(x=>gw.quarantined[x]).length]]:[]),
             ["Tools discovered",`tools/list · ${MCP_LISTED.protocol} · listed ${MCP_LISTED.at}`]]}/>
         </div></Card2>
       </div>
@@ -31185,17 +31189,17 @@ const AiOverview = ({asset,data,setData,onToast,onNav})=>{
       </div></Card2>
       <Card2><div style={{padding:"14px 16px"}}>
         <SH title="Traffic" sub={m.window}/>
-        <div style={{display:"grid",gridTemplateColumns:`repeat(${m.native?6:4},1fr)`,gap:8}}>
+        <div style={{display:"grid",gridTemplateColumns:`repeat(${m.native&&AIGW_RULES_ON?6:4},1fr)`,gap:8}}>
           <AiStat l="Agents" v={agents.length}/>
           <AiStat l="MCP servers" v={servers.length}/>
-          {!m.native&&<AiStat l="Tools" v={servers.reduce((s,x)=>s+MCP_SERVER_META[x].tools.length,0)}/>}
-          {!m.native&&<AiStat l="Calls" v={aiCalls(calls)}/>}
-          {m.native&&Object.keys(AIGW_ACTION).map(k=><AiStat key={k} l={AIGW_ACTION[k].l} v={aiCalls(sum(k))} c={sum(k)&&k!=="allowed"?AIGW_ACTION[k].c:null}/>)}
-          {m.native&&<AiStat l="Quarantined tools" v={Object.keys(gw.quarantined).length} c={Object.keys(gw.quarantined).length?T.rose:null}/>}
+          {(!m.native||!AIGW_RULES_ON)&&<AiStat l="Tools" v={servers.reduce((s,x)=>s+MCP_SERVER_META[x].tools.length,0)}/>}
+          {(!m.native||!AIGW_RULES_ON)&&<AiStat l="Calls" v={aiCalls(calls)}/>}
+          {m.native&&AIGW_RULES_ON&&Object.keys(AIGW_ACTION).map(k=><AiStat key={k} l={AIGW_ACTION[k].l} v={aiCalls(sum(k))} c={sum(k)&&k!=="allowed"?AIGW_ACTION[k].c:null}/>)}
+          {m.native&&AIGW_RULES_ON&&<AiStat l="Quarantined tools" v={Object.keys(gw.quarantined).length} c={Object.keys(gw.quarantined).length?T.rose:null}/>}
         </div>
       </div></Card2>
       {m.native
-        ? <Card2><div style={{padding:"14px 16px"}}>
+        ? AIGW_RULES_ON && <Card2><div style={{padding:"14px 16px"}}>
             <SH title="Runtime rules" sub="Decisions · 7 days"/>
             <AiRuleRows rules={AIGW_RULES.filter(aiRuleActive)} onNav={onNav}/>
           </div></Card2>
@@ -31544,7 +31548,7 @@ const AgentsView = ({onAsset, onToast})=>{
                       <SLSelect value={pick} onChange={e=>setLinkSel(s=>({...s,[c.id]:e.target.value}))} placeholder="Link to agent…" options={agents.map(a=>a.name)}/>
                       <div style={{display:"flex",gap:6}}>
                         <Btn small variant="primary" disabled={!pick} onClick={()=>setCand(c.id,{status:"linked",proposed:pick,decision:{by:"you",at:today}},`${c.principal} linked to ${pick}`)}>Link</Btn>
-                        <Btn small onClick={()=>setCand(c.id,{status:"created",decision:{by:"you",at:today}},`Agent created from ${c.declared}`)}>Create agent</Btn>
+                        <Btn small onClick={()=>{ const n = agentCreateFromCandidate(c); setCand(c.id,{status:"created",decision:{by:"you",at:today}},`${n} created as Draft · assign an owner and steward`); }}>Create agent</Btn>
                         <Btn small ghost onClick={()=>setCand(c.id,{status:"dismissed",decision:{by:"you",at:today}},`${c.declared} dismissed`)}>Dismiss</Btn>
                       </div>
                     </div>
@@ -31733,7 +31737,7 @@ const SGW_SETUP_SEED = {
 const sgwFromSetup = st => {
   const ref = ["default/agents"]; const hosted = st.placement==="hosted";
   const sec = n => sgwSecretRef(st, n);
-  const rl = /^\d+$/.test(String(st.controls.rateLimit||"")) ? {localRateLimit:{type:"requests", maxTokens:Number(st.controls.rateLimit), fillInterval:"60s"}} : {};
+  const rl = AIGW_RULES_ON && /^\d+$/.test(String(st.controls.rateLimit||"")) ? {localRateLimit:{type:"requests", maxTokens:Number(st.controls.rateLimit), fillInterval:"60s"}} : {};
   const tlsOnGw = hosted || st.tlsMode==="gateway";
   return {
     gateways:[{name:"default", port: hosted ? 443 : st.tlsMode==="lb" ? 8080 : (Number(st.port)||443), bindAddress:"", protocol: tlsOnGw?"HTTPS":"HTTP",
@@ -31741,7 +31745,7 @@ const sgwFromSetup = st => {
       policies: st.idp.required ? {jwtAuth:{mode:"strict", issuer:st.idp.issuer, audiences:st.idp.audience, jwks:st.idp.jwks}} : {},
       listeners:[{name:"agents", hostname:sgwHost(st), policies:{}}]}],
     llm:{gateways:ref, models:st.models.map(m=>({name:m.name, provider:m.provider, model:"", apiKey:m.apiKey?sec(m.apiKey):"", region:m.region||""})),
-      policies:{...rl, ...(st.controls.promptGuard?{promptGuard:{builtins:"email, ssn, creditCard", action:"reject"}}:{})}},
+      policies:{...rl, ...(AIGW_RULES_ON&&st.controls.promptGuard?{promptGuard:{builtins:"email, ssn, creditCard", action:"reject"}}:{})}},
     mcp:{gateways:ref, targets:[], policies:{}},
     routes:[
       ...st.servers.map(s=>({name:`mcp-${s.name}`, gateways:ref, matches:[{path:{kind:"pathPrefix", value:`/mcp/${s.name}`}, method:""}],
@@ -32370,12 +32374,12 @@ const SgwControlsStep = ({st, set})=>{
   const c = st.controls; const ctl = patch => set({controls:{...c, ...patch}});
   const numIn = (k, ph) => <div style={{width:110}}>{sgwIn(c[k], v=>ctl({[k]:v.replace(/[^0-9]/g,"")}), ph, true)}</div>;
   return (<>
-    <SgwCard title="Gateway controls">
+    {AIGW_RULES_ON&&<SgwCard title="Gateway controls">
       <SgwToggleRow label="Only route agents approved in EDG" on={c.admission} onChange={()=>ctl({admission:!c.admission})}/>
       <SgwToggleRow label="Quarantine an MCP tool when its schema changes" on={c.quarantine} onChange={()=>ctl({quarantine:!c.quarantine})}/>
       <SgwToggleRow label="Block personal data in LLM prompts" on={c.promptGuard} onChange={()=>ctl({promptGuard:!c.promptGuard})}/>
       <SgwRow last><span style={{flex:1,color:T.text}}>Requests per minute per agent</span>{numIn("rateLimit","No limit")}</SgwRow>
-    </SgwCard>
+    </SgwCard>}
     <SgwCard title="If EDG is unreachable">
       <SgwRow><span style={{flex:1,color:T.text}}>Keep running on the last configuration for (hours)</span>{numIn("offlineHours","24")}</SgwRow>
       <SgwRow><span style={{flex:1,color:T.text}}>After that</span><div style={{width:220}}><SLSelect value={c.offlineAction} onChange={e=>ctl({offlineAction:e.target.value})} options={[{v:"block",l:"Block calls"},{v:"allow",l:"Allow and log"}]}/></div></SgwRow>
@@ -32391,10 +32395,10 @@ const SgwControlsStep = ({st, set})=>{
         <SgwRow last><span style={{flex:1,color:T.text}}>Maintenance window</span><div style={{width:220}}><SLSelect value={st.upgrades.window} onChange={e=>set({upgrades:{...st.upgrades, window:e.target.value}})} options={SGW_WINDOWS}/></div></SgwRow>
       </>}
     </SgwCard>
-    <SgwCard title="From the Policies section">
+    {AIGW_RULES_ON&&<SgwCard title="From the Policies section">
       {AIGW_RULES.filter(r=>r.policy).map((r,i,a)=>(<SgwRow key={r.id} last={i===a.length-1}>
         <AiActPill a={r.action}/><span style={{flex:1,color:T.text}}>{r.name}</span><span style={{fontSize:11.5,color:T.textMuted}}>{aiRuleSource(r)}</span></SgwRow>))}
-    </SgwCard>
+    </SgwCard>}
   </>);
 };
 const sgwControlsOk = st => ["offlineHours","bufferHours"].every(k=>sgwNum(st.controls[k])) && (!st.controls.rateLimit || sgwNum(st.controls.rateLimit));
@@ -32477,7 +32481,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
     [!dl.length&&"Add at least one LLM model, MCP server or agent", dl.length>0&&(!checks||dChecking)&&"Wait for the check from the gateway to finish",
      ...failed.map(f=>`${f.name}: ${checks[f.id].reach?checks[f.id].secret:checks[f.id].detail} · fix or remove it`)],
     [!sgwNum(st.controls.offlineHours)&&"Enter hours for Keep running on the last configuration", !sgwNum(st.controls.bufferHours)&&"Enter hours for Buffer events",
-     !!st.controls.rateLimit&&!sgwNum(st.controls.rateLimit)&&"Requests per minute must be a number"],
+     AIGW_RULES_ON&&!!st.controls.rateLimit&&!sgwNum(st.controls.rateLimit)&&"Requests per minute must be a number"],
     ready.filter(r=>!r.ok).map(r=>`${r.l}: ${r.d}`),
   ].map(a=>a.filter(Boolean));
   const valid = missing.map(m=>m.length===0);
@@ -32549,7 +32553,7 @@ const SolixGatewaySetup = ({onClose, onBackTo, onDone})=>{
                 <SgwKV k="Gateway URL"><SgwUrl>{sgwBase(st)}</SgwUrl></SgwKV>
                 <SgwKV k="Secrets">{sgwStoreLabel(st)}{st.placement!=="hosted"?` · ${st.secretStore.prefix}`:""}</SgwKV>
                 <SgwKV k="Agent identity">{st.idp.required?`${st.idp.issuer} · aud ${st.idp.audience}`:"Not required"}</SgwKV>
-                <SgwKV k="Controls">{[st.controls.admission&&"EDG approval",st.controls.quarantine&&"Tool quarantine",st.controls.promptGuard&&"Prompt guard",st.controls.rateLimit&&`${st.controls.rateLimit}/min`].filter(Boolean).join(" · ")||"None"}</SgwKV>
+                {AIGW_RULES_ON&&<SgwKV k="Controls">{[st.controls.admission&&"EDG approval",st.controls.quarantine&&"Tool quarantine",st.controls.promptGuard&&"Prompt guard",st.controls.rateLimit&&`${st.controls.rateLimit}/min`].filter(Boolean).join(" · ")||"None"}</SgwKV>}
                 <SgwKV k="If EDG is unreachable" last>{`${st.controls.offlineHours} h on last configuration, then ${st.controls.offlineAction==="block"?"block":"allow and log"} · buffer ${st.controls.bufferHours} h`}</SgwKV>
               </SgwCard>
               <SgwCard title="Endpoints"><SgwEndpointList st={st}/></SgwCard>
@@ -32711,6 +32715,20 @@ const SgwConnectionDrawer = ({id, onClose, onToast})=>{
 // ── Register an agent and bind one deployment to a workload identity.
 let _agentsVer = 0; const _agentsSubs = new Set();
 const agentsBump = () => { _agentsVer++; _agentsSubs.forEach(f=>f()); };
+// An agent's status changes like any catalog asset's: the steward (or an admin) sets it;
+// anyone else sends a request to the steward's Inbox and it changes when approved.
+const agentSetStatus = (name, st) => { const a = ASSETS.find(x=>x.type==="AI Agent"&&x.name===name); if(a) a.cert = st; agentsBump(); };
+// A candidate the gateway discovered becomes a Draft agent, unowned, with its binding Pending.
+const agentCreateFromCandidate = c => {
+  const name = c.declared; if(ASSETS.some(a=>a.type==="AI Agent"&&a.name===name)) return name;
+  AGENT_META[name] = {platform:"Custom · LangGraph", model:"—", identity:`Workload · ${c.principal}`, gateway:AI_NATIVE_GW, firstSeen:c.first, lastActive:c.last,
+    purpose:{text:"—", personalData:false}, tools:[], uses:[]};
+  AGENT_DEPLOYMENTS[name] = [{id:`${name.toLowerCase().replace(/[^a-z0-9]+/g,"-")}-${(c.env||"prod").toLowerCase().slice(0,4)}`, env:c.env, region:"us-east-1", version:"—", principal:c.principal, match:"subject", binding:"pending", ref:`bind-${40+Object.values(AGENT_DEPLOYMENTS).flat().length}-v1`, since:"2026-12-03", last:c.last, issuer:SGW_IDP.issuer, audience:SGW_IDP.audience}];
+  AGENT_REGISTRATION[name] = {source:"Created from a gateway candidate", by:"you", registered:"2026-12-03", modified:"2026-12-03"};
+  ASSETS.push({id:8100+ASSETS.length, name, type:"AI Agent", cert:"Draft", quality:0, usage:"", updated:"Just now", tier:2, rows:"—", size:"—", tags:[], service:"solixgateway", connectionLabel:"Solix AI Gateway",
+    domain:"", owner:"", owners:[], steward:"", stewards:[], db:`${AI_NATIVE_GW} · discovered`, description:""});
+  agentsBump(); return name;
+};
 const useAgentsVer = () => { const [,f] = useState(0); useEffect(()=>{ const s=()=>f(x=>x+1); _agentsSubs.add(s); return ()=>_agentsSubs.delete(s); },[]); return _agentsVer; };
 const AGENT_REG_SECTIONS = ["Agent","Deployment","Workload binding","Review"];
 const AGENT_PLATFORMS = ["Custom · LangGraph","Amazon Bedrock Agents","Snowflake Cortex Agents","Databricks Mosaic AI","Google Vertex AI Agent Builder"];
@@ -32787,7 +32805,7 @@ const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
           <SLField label="Domain"><SLSelect value={d.domain} onChange={e=>up("domain")(e.target.value)} placeholder="Select domain" options={domains}/></SLField>
           <SLField label="Purpose">{sgwIn(d.purpose, up("purpose"), "Invoice three-way match")}</SLField>
         </SgwGrid>
-        <div style={{display:"flex",alignItems:"center",gap:10,fontSize:12.5,color:T.textSub}}><Toggle on={d.personalData} onChange={()=>up("personalData")(!d.personalData)}/>Approved for personal data</div>
+        {AIGW_RULES_ON&&<div style={{display:"flex",alignItems:"center",gap:10,fontSize:12.5,color:T.textSub}}><Toggle on={d.personalData} onChange={()=>up("personalData")(!d.personalData)}/>Approved for personal data</div>}
       </>}
       {cur===1&&<SgwGrid>
         <SLField label="Deployment ID">{sgwIn(d.depId, up("depId"), "inv-match-prod", true)}</SLField>
@@ -32822,6 +32840,7 @@ const RegisterAgentDrawer = ({onClose, onToast, onAsset})=>{
 // On a policy in the Policies section: the runtime rules the native gateway enforces
 // from it, so one policy visibly governs both the data and the agents that use it.
 const AiGwPolicyCard = ({pid})=>{
+  if(!AIGW_RULES_ON) return null;
   const rules = AIGW_RULES.filter(r=>r.policy===pid);
   if(!rules.length) return null;
   return (
@@ -32861,14 +32880,14 @@ const AiGatewaySettings = ({onToast})=>{
       {sel("Traffic", s.traffic, [{v:"mcp",l:"MCP tool calls"}], ()=>{})}
       {sel("When unreachable", s.failMode, [{v:"closed",l:"Block calls (fail closed)"},{v:"open",l:"Allow and log (fail open)"}], v=>set({failMode:v}, "Saved"))}
     </AIDCard>
-    <AIDCard title="Admission">
+    {AIGW_RULES_ON&&<AIDCard title="Admission">
       <AIDRow l="Only route agents approved in EDG" on={s.admission} set={v=>set({admission:v}, "Saved")}/>
       <AIDRow l="Quarantine a tool when its schema changes" on={s.quarantine} set={v=>set({quarantine:v}, "Saved")}/>
-    </AIDCard>
-    <AIDCard title="Runtime rules from policies">
+    </AIDCard>}
+    {AIGW_RULES_ON&&<AIDCard title="Runtime rules from policies">
       <AiRuleRows rules={AIGW_RULES.filter(r=>r.policy)}/>
-    </AIDCard>
-    <AIDCard title="Decision log">
+    </AIDCard>}
+    <AIDCard title="Call log">
       {sel("Stored", s.storage, [{v:"metadata",l:"Metadata only"}], ()=>{})}
       {sel("Retention", s.retention, [{v:"30",l:"30 days"},{v:"90",l:"90 days"},{v:"365",l:"1 year"}], v=>set({retention:v}, "Saved"))}
     </AIDCard>
@@ -33381,9 +33400,9 @@ const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}
         ...(asset.type==="AI Agent"?[{key:"aideploy",label:"Deployments"}]:[]),
         ...(asset.type==="AI Agent"||asset.type==="MCP Server"?[{key:"aitools",label:"Tools"}]:[]),
         ...(asset.type==="AI Agent"||asset.type==="MCP Tool"?[{key:"aidata",label:"Data Used"},{key:"lineage",label:"Lineage"}]:[]),
-        ...(asset.type==="AI Agent"&&aiIsNative((AGENT_META[asset.name]||{}).gateway)?[{key:"aidecisions",label:"Decisions"}]:[]),
+        ...(AIGW_RULES_ON&&asset.type==="AI Agent"&&aiIsNative((AGENT_META[asset.name]||{}).gateway)?[{key:"aidecisions",label:"Decisions"}]:[]),
         ...(asset.type==="AI Gateway"?(aiIsNative(asset.name)
-          ? [{key:"gwtraffic",label:"Traffic"},{key:"aidecisions",label:"Decisions"}]
+          ? [{key:"gwtraffic",label:"Traffic"},...(AIGW_RULES_ON?[{key:"aidecisions",label:"Decisions"}]:[])]
           : [{key:"airoutes",label:"Routes"}]):[]),
         {key:"kg",label:"Knowledge Graph"},
         {key:"customprops",label:"Custom Properties"},
@@ -33466,7 +33485,26 @@ const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}
       stewards:asset.stewards||(asset.steward?[asset.steward]:[]), tags:[...(asset.tags||[])]});
   },[asset.name]);
 
+  const isAgentAsset = asset.type==="AI Agent";
+  const agentsVer = useAgentsVer();
+  useEffect(()=>{ if(!isAgentAsset) return; const a = ASSETS.find(x=>x.type==="AI Agent"&&x.name===asset.name);
+    if(a && a.cert!==data.cert) setData(d=>({...d,cert:a.cert})); },[agentsVer, asset.name]);
+  const agentStatusReq = isAgentAsset ? _statusReqs.find(r=>r.kind==="agentstatus"&&r.targetId===asset.name&&r.status==="pending") : null;
+  const setAssetStatus = (c) => {
+    setEditModal(null); setCertModal(false);
+    if(isAgentAsset){
+      const stw = data.stewards||[];
+      if(!(_rbacRole==="admin" || stw.includes(meHandle))){
+        requestStatusChange({kind:"agentstatus", targetId:asset.name, name:asset.name, requestedStatus:c, requestedBy:meHandle, note:"Requested on the agent profile", steward:stw[0]||null});
+        pushNotif({category:"Status", type:"field_updated", title:`Status change requested · ${asset.name}`, body:`${meHandle} requested ${c} — awaiting the steward`, nav:"agents"});
+        agentsBump(); onToast(`Requested ${c} · sent to ${stw[0]||"an admin"} for approval`,"success"); return;
+      }
+      agentSetStatus(asset.name, c);
+    }
+    setData(d=>({...d,cert:c})); onToast(`Status set to ${c}`,"success");
+  };
   const handleCertify=()=>{
+    if(isAgentAsset){ setAssetStatus("Approved"); return; }
     setData(d=>({...d,cert:"Approved"}));
     certifyAsset(asset.name);    // module ASSETS → Catalog badge reflects
     certifyByAsset(asset.name);  // shared certification store
@@ -34171,6 +34209,7 @@ const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}
             <span style={{fontSize:13}}>{cm.icon}</span>
             <span style={{fontSize:12,color:cm.color,fontWeight:600}}>{data.cert||"Draft"}</span>
           </div>
+          {agentStatusReq&&<div style={{fontSize:11.5,color:T.amber,marginTop:6}}>{agentStatusReq.requestedStatus} requested by {agentStatusReq.requestedBy} · awaiting {agentStatusReq.steward||"an admin"}</div>}
         </div>
 
         {/* OWNERS */}
@@ -34485,7 +34524,7 @@ const AssetDetailFull = ({asset, assetStack=[], onBack, onAsset, onToast, onNav}
               </div>
               <div style={{overflowY:"auto"}}>
                 {Object.entries(CMETA).map(([c,m])=>(
-                  <button key={c} onClick={()=>{setData(d=>({...d,cert:c}));setEditModal(null);onToast(`Status set to ${c}`,"success");}}
+                  <button key={c} onClick={()=>setAssetStatus(c)}
                     style={{width:"100%",display:"flex",alignItems:"center",gap:12,padding:"11px 16px",background:data.cert===c?m.bg:"transparent",border:"none",cursor:"pointer",transition:"background .1s"}}
                     onMouseEnter={e=>{if(data.cert!==c)e.currentTarget.style.background=T.bgHover;}}
                     onMouseLeave={e=>{if(data.cert!==c)e.currentTarget.style.background="transparent";}}>
@@ -56745,10 +56784,10 @@ const CONNECTOR_SCOPE = {
   // An AI gateway brings what it routes. Usage arrives from its traces as metadata only:
   // agent, tool, asset, call count, last used. Prompts, answers and rows stay in the gateway.
   // The native gateway: EDG is its control plane. Agents it routes, MCP servers and tools
-  // register here; every call is decided against runtime rules from the Policies section.
+  // register here; every call carries a workload token that identifies the agent.
   solixgateway:{
-    objectTypes:["Agents","MCP servers","MCP tools","Data usage","Decisions"],
-    note:"EDG is the control plane of the Solix AI Gateway: an agent is routed only once it is approved in EDG, and every MCP tool call is allowed, masked or blocked by runtime rules from the Policies section. Only metadata is kept \u2014 never prompts, answers or rows.",
+    objectTypes:["Agents","MCP servers","MCP tools","Data usage"],
+    note:"EDG is the control plane of the Solix AI Gateway: every agent call goes through it, so EDG can identify each agent from its workload token and discover the ones nobody registered. Only metadata is kept \u2014 never prompts, answers or rows.",
     dims:[],
     auth:"Registering the gateway with EDG",
     authName:"Registration token",
@@ -57220,8 +57259,6 @@ const CONNECTOR_FIELDS = {
     {k:"host", grp:"conn",         l:"Gateway URL",          ph:"https://agents.corp.local", type:"text", req:true, help:"Where the Solix AI Gateway runs. Agents call its /mcp endpoint."},
     {k:"token", grp:"auth",        l:"Registration token",   ph:"\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022", type:"password", req:true, help:"Issued by EDG. Stored encrypted; never shown again after saving."},
     {k:"failMode", grp:"scope",    l:"When unreachable",     type:"select", opts:["Block calls (fail closed)","Allow and log (fail open)"], help:"What the gateway does when it cannot reach EDG for a decision."},
-    {k:"admission", grp:"scope",   l:"Only route agents approved in EDG", type:"toggle", val:true},
-    {k:"quarantine", grp:"scope",  l:"Quarantine a tool when its schema changes", type:"toggle", val:true},
   ],
   aigateway:[
     {k:"vendor", grp:"conn",       l:"Gateway",              type:"select", req:true, opts:["agentgateway","Kong AI Gateway","Azure API Management","Databricks AI Gateway","Other (OpenTelemetry)"], help:"Any gateway that exports OpenTelemetry GenAI traces works through Other."},
@@ -61587,10 +61624,11 @@ const decideRequest = (src,r,verdict,me,via="EDG")=>{
   const ok = verdict==="approved"; const by = me||"approver"; const today=new Date().toISOString().slice(0,10);
   const name = reqSubject(src,r);
   if(src==="status"){
-    const navOf={term:["glossary",{termId:r.targetId}],domain:["domains",{domainId:r.targetId}],policy:["policymanager",{policyId:r.targetId}],cert:["catalog",undefined]}[r.kind]||["catalog"];
+    const navOf={term:["glossary",{termId:r.targetId}],domain:["domains",{domainId:r.targetId}],policy:["policymanager",{policyId:r.targetId}],cert:["catalog",undefined],agentstatus:["agents",undefined]}[r.kind]||["catalog"];
     if(r.kind==="term") setTermStatus(r.targetId, ok?r.requestedStatus:"Draft");
     if(r.kind==="domain") domainsSet(prev=>prev.map(d=>d.id===r.targetId?{...d,cert:ok?r.requestedStatus:"Draft"}:d));
     if(r.kind==="policy") polSet(prev=>prev.map(pp=>pp.id===r.targetId?{...pp,lifecycle:ok?r.requestedStatus:"Draft",updated:today,history:[{when:today,who:by,action:ok?r.requestedStatus:"Rejected — sent back to draft"},...(pp.history||[])]}:pp));
+    if(r.kind==="agentstatus") agentSetStatus(r.targetId, ok?r.requestedStatus:((ASSETS.find(x=>x.type==="AI Agent"&&x.name===r.targetId)||{}).cert||"Draft"));
     if(r.kind==="cert") certSet(prev=>prev.map(c=>c.id===r.targetId?(ok?{...c,status:r.requestedStatus,certifier:r.requestedStatus==="Approved"?by:c.certifier,date:r.requestedStatus==="Approved"?today:c.date}:{...c,status:"Draft",certifier:null,date:null}):c));
     _reqMark(src,r.id,verdict,by,via);
     pushNotif(ok?{category:"Status",type:"cert",title:`Status changed to ${r.requestedStatus} · ${name}`,body:`Approved by ${by}${via!=="EDG"?` in ${via}`:""}`,nav:navOf[0],navArg:navOf[1]}
@@ -62100,7 +62138,7 @@ const InboxView = ({onToast}) => {
   const statusReqs = useStatusReqs();
   const STATUS_REQ_ITEMS = statusReqs.filter(r=>r.status==="pending").map(r=>({
     id:"srq-"+r.id, type:"certification_review", severity:"medium", section:r.kind==="tag"?"tags":(r.kind==="policy"||/^pm[23]/.test(r.kind||""))?"policy":r.kind==="term"?"glossary":"catalog", timeAgo:r.at||"just now",
-    asset:{name:r.name, path:pmBase(r.kind)==="pm2policy"?`Policy · Policy Manager ${pmVer(r.kind)}`:pmBase(r.kind)==="pm2exception"?`Exception · Policy Manager ${pmVer(r.kind)}`:pmBase(r.kind)==="pm2attest"?`Attestation · Policy Manager ${pmVer(r.kind)}`:pmBase(r.kind)==="pm2attestdue"?`Attestation due · Policy Manager ${pmVer(r.kind)}`:pmBase(r.kind)==="pm2mapping"?`Article mapping · Policy Manager ${pmVer(r.kind)}`:r.kind==="tag"?"Tag · Classifications":r.kind==="policy"?"Policy · Policy Manager":r.kind==="term"?"Term · Glossary":r.kind==="cert"?"Status · Catalog":"Domain · Data Domains", type:r.kind==="tag"?"Tag":(r.kind==="policy"||pmBase(r.kind)==="pm2policy"||pmBase(r.kind)==="pm2mapping")?"Policy":pmBase(r.kind)==="pm2exception"?"Exception":(pmBase(r.kind)==="pm2attest"||pmBase(r.kind)==="pm2attestdue")?"Attestation":r.kind==="term"?"Term":r.kind==="cert"?"Table":"Domain"},
+    asset:{name:r.name, path:pmBase(r.kind)==="pm2policy"?`Policy · Policy Manager ${pmVer(r.kind)}`:pmBase(r.kind)==="pm2exception"?`Exception · Policy Manager ${pmVer(r.kind)}`:pmBase(r.kind)==="pm2attest"?`Attestation · Policy Manager ${pmVer(r.kind)}`:pmBase(r.kind)==="pm2attestdue"?`Attestation due · Policy Manager ${pmVer(r.kind)}`:pmBase(r.kind)==="pm2mapping"?`Article mapping · Policy Manager ${pmVer(r.kind)}`:r.kind==="tag"?"Tag · Classifications":r.kind==="policy"?"Policy · Policy Manager":r.kind==="term"?"Term · Glossary":r.kind==="cert"?"Status · Catalog":r.kind==="agentstatus"?"Status · Agents":"Domain · Data Domains", type:r.kind==="tag"?"Tag":(r.kind==="policy"||pmBase(r.kind)==="pm2policy"||pmBase(r.kind)==="pm2mapping")?"Policy":pmBase(r.kind)==="pm2exception"?"Exception":(pmBase(r.kind)==="pm2attest"||pmBase(r.kind)==="pm2attestdue")?"Attestation":r.kind==="term"?"Term":r.kind==="cert"?"Table":r.kind==="agentstatus"?"AI Agent":"Domain"},
     body:pmBase(r.kind)==="pm2attestdue"?`Your attestation form is due — ${r.note||""}. Fill it in in Policy Manager ${pmVer(r.kind)}.`:pmBase(r.kind)==="pm2attest"?(()=>{ const p=pmStore(r.kind).policies.find(x=>x.id===String(r.targetId).split("|")[0]); const rl=p&&(p.rules||[]).find(x=>x.id===r.ruleId||(x.submissions||[]).some(y=>y.reqId===r.id)); const sb=rl&&(rl.submissions||[]).find(x=>x.reqId===r.id); return sb&&rl.att ? `${r.requestedBy} submitted "${rl.name}" (${p.name}) for review — ${rl.att.form.map(f=>`${f.label}: ${sb.values?.[f.id]??"—"}`).join(" · ")}` : `${r.requestedBy} submitted an attestation for review.`; })():pmBase(r.kind)==="pm2mapping"?`A custom policy by ${r.requestedBy} claims to satisfy regulation articles — ${r.note||""}`:pmBase(r.kind)==="pm2policy"?`${r.requestedBy} asks you to approve this policy so it can go Active — "${r.note||""}"`:pmBase(r.kind)==="pm2exception"?`${r.requestedBy} asks to accept this finding as an exception — "${r.note||""}"`:`${r.requestedBy} requested status → ${r.requestedStatus} — "${r.note||""}"`,
     requestedBy:r.requestedBy, requestedStatus:r.requestedStatus, reqKind:r.kind, reqTargetId:r.targetId, reqId:r.id, readAt:null,
   }));
