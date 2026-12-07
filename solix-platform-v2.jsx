@@ -7143,6 +7143,9 @@ const SupportTickets = ({me, jump, onJumped}) => {
   const [draft,setDraft] = useState(blank);
   const [reply,setReply] = useState("");
   const threadRef = useRef(null);
+  const [showDetails,setShowDetails] = useState(false);
+  const composerRef = useRef(null);
+  useEffect(()=>{ const el=composerRef.current; if(el){ el.style.height="auto"; el.style.height=Math.min(el.scrollHeight,120)+"px"; } },[reply,view]);
   useEffect(()=>{ if(jump){ setSelId(jump); setView("ticket"); onJumped&&onJumped(); } },[jump]);
   const mine = conv.tickets.filter(t=>isAdmin||t.requester===me);
   const tk = selId ? conv.tickets.find(t=>t.id===selId) : null;
@@ -7207,60 +7210,107 @@ const SupportTickets = ({me, jump, onJumped}) => {
     const fields = [["Status",<Badge s={tk.status}/>],["Priority",tk.priority],
       ["Assignee",tk.assignee?`${tk.assignee} · Solix Support`:"Unassigned"],["Raised by","@"+tk.requester],["Created",fmtDate(tk.created)],
       ["Updated",_agoAny(tk.updated)]];
+    const fmtTime = (at)=>new Date(at).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"});
+    // The description opens the conversation as the requester's first message.
+    const items = [...(tk.description?[{id:"desc",kind:"user",author:tk.requester,text:tk.description,at:tk.created}]:[]),
+      ...(tk.thread||[]).filter(m=>!(m.kind==="event"&&m.text==="Ticket raised"))].sort((a,b)=>a.at-b.at);
+    const rows = []; let lastDay = null, prev = null;
+    items.forEach(m=>{
+      const day = _tlDay(m.at);
+      if(day!==lastDay){ rows.push({sep:day,key:"d"+m.id}); lastDay=day; prev=null; }
+      const grouped = m.kind!=="event"&&prev&&prev.kind===m.kind&&prev.author===m.author&&m.at-prev.at<10*60*1000;
+      rows.push({m,grouped,key:m.id}); prev = m.kind==="event"?null:m;
+    });
+    const evIcon = (t)=>/^Resolved/.test(t)
+      ? <svg width="10" height="10" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+      : /^Assigned/.test(t)
+      ? <svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5.5" r="2.5" stroke="currentColor" strokeWidth="1.5"/><path d="M3.5 13c0-2.2 2-4 4.5-4s4.5 1.8 4.5 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
+      : <svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="3" fill="currentColor"/></svg>;
     return (
       <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
-        <div style={{padding:"12px 18px",borderBottom:`1px solid ${T.border}`,flexShrink:0,display:"flex",alignItems:"center",gap:8}}>
-          {back}<span style={{flex:1}}/>
-          {resolved
-            ? <button onClick={()=>ticketSetStatus(tk.id,"Open",me)} style={btn(false)}>Reopen</button>
-            : <button onClick={()=>ticketSetStatus(tk.id,"Resolved",me)} style={{...btn(false),color:T.green,borderColor:T.green+"55"}}>Mark resolved</button>}
-        </div>
-        <div ref={threadRef} style={{flex:1,overflowY:"auto",padding:18,display:"flex",flexDirection:"column",gap:14}}>
-          <div>
-            <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}>
-              <span style={{fontSize:11,fontFamily:"'Geist Mono',monospace",color:T.textMuted}}>{tk.id}</span><Badge s={tk.status}/>
-            </div>
-            <div style={{fontSize:15,fontWeight:700,color:T.text,lineHeight:1.35}}>{tk.subject}</div>
+        {/* Header */}
+        <div style={{padding:"12px 18px",borderBottom:`1px solid ${T.border}`,flexShrink:0}}>
+          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
+            {back}<span style={{flex:1}}/>
+            {resolved
+              ? <button onClick={()=>ticketSetStatus(tk.id,"Open",me)} style={btn(false)}>Reopen</button>
+              : <button onClick={()=>ticketSetStatus(tk.id,"Resolved",me)} style={{...btn(false),color:T.green,borderColor:T.green+"55"}}>Mark resolved</button>}
           </div>
-          <div style={{display:"grid",gridTemplateColumns:"auto 1fr",gap:"6px 14px",fontSize:12,padding:"12px 14px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:10}}>
+          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:3}}>
+            <span style={{fontSize:11,fontFamily:"'Geist Mono',monospace",color:T.textMuted}}>{tk.id}</span><Badge s={tk.status}/>
+          </div>
+          <div style={{fontSize:15,fontWeight:700,color:T.text,lineHeight:1.35,marginBottom:6}}>{tk.subject}</div>
+          <button onClick={()=>setShowDetails(v=>!v)} style={{display:"flex",alignItems:"center",gap:6,width:"100%",background:"none",border:"none",padding:0,cursor:"pointer",fontSize:11.5,color:T.textMuted,textAlign:"left"}}>
+            <span style={{flex:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
+              {tk.priority} priority · {tk.assignee?`${tk.assignee} · Solix Support`:"Unassigned"} · Raised {_agoAny(tk.created)}
+            </span>
+            <span style={{fontWeight:600,color:T.textSub}}>Details</span>
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" style={{color:T.textSub,transform:showDetails?"rotate(180deg)":"none",transition:"transform .15s"}}><path d="M2 3.5l3 3 3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>
+          </button>
+          {showDetails&&<div style={{display:"grid",gridTemplateColumns:"auto 1fr",gap:"6px 14px",fontSize:12,padding:"10px 12px",marginTop:10,background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:9}}>
             {fields.map(([k,v])=><React.Fragment key={k}><span style={{color:T.textMuted}}>{k}</span><span style={{color:T.text,fontWeight:500}}>{v}</span></React.Fragment>)}
-          </div>
-          {tk.description&&<div>
-            <div style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:".07em",marginBottom:6}}>Description</div>
-            <div style={{fontSize:12.5,color:T.text,lineHeight:1.55,whiteSpace:"pre-wrap"}}>{tk.description}</div>
-          </div>}
-          <div style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:".07em",marginTop:2}}>Conversation</div>
-          {(tk.thread||[]).map(m=> m.kind==="event" ? (
-            <div key={m.id} style={{display:"flex",alignItems:"center",gap:8,fontSize:11,color:T.textMuted}}>
-              <span style={{flex:1,height:1,background:T.border}}/>{m.text} · {_agoAny(m.at)}<span style={{flex:1,height:1,background:T.border}}/>
-            </div>
-          ) : (
-            <div key={m.id} style={{display:"flex",gap:10}}>
-              <Avatar name={m.author} agent={m.kind==="agent"}/>
-              <div style={{flex:1,minWidth:0}}>
-                <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:4,flexWrap:"wrap"}}>
-                  <span style={{fontSize:12.5,fontWeight:700,color:T.text}}>{m.kind==="agent"?m.author:"@"+m.author}</span>
-                  {m.kind==="agent"&&<span style={{fontSize:10,fontWeight:700,padding:"1px 6px",borderRadius:4,background:T.accentDim,color:T.accent}}>Solix Support</span>}
-                  <span style={{fontSize:10.5,color:T.textMuted}} title={fmtDate(m.at)}>{_agoAny(m.at)}</span>
-                </div>
-                <div style={{fontSize:12.5,color:T.text,lineHeight:1.55,whiteSpace:"pre-wrap",wordBreak:"break-word",padding:"9px 12px",borderRadius:"2px 10px 10px 10px",
-                  background:m.kind==="agent"?T.bgElevated:T.bgSurface,border:`1px solid ${T.border}`}}>{m.text}</div>
-              </div>
-            </div>
-          ))}
-          {tk.typing&&<div style={{display:"flex",alignItems:"center",gap:8,fontSize:11.5,color:T.textMuted}}>
-            <span style={{display:"inline-flex",gap:3}}>{[0,1,2].map(i=><span key={i} style={{width:5,height:5,borderRadius:"50%",background:T.accent,display:"inline-block",animation:`pulse2 1.2s ${i*0.2}s infinite`}}/>)}</span>
-            {tk.assignee||"Solix Support"} is typing
           </div>}
         </div>
-        <div style={{padding:"12px 18px",borderTop:`1px solid ${T.border}`,flexShrink:0}}>
-          <textarea value={reply} onChange={e=>setReply(e.target.value)} rows={3}
-            onKeyDown={e=>{ if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)) send(); }}
-            placeholder={resolved?"Reply to reopen this ticket":"Reply to Solix Support"} style={{...inp,resize:"none",lineHeight:1.5}}/>
-          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginTop:8}}>
-            <span style={{fontSize:10.5,color:T.textMuted}}>Ctrl+Enter to send</span>
-            <button onClick={send} disabled={!reply.trim()} style={btn(true,!reply.trim())}>{resolved?"Send and reopen":"Send"}</button>
+
+        {/* Conversation */}
+        <div ref={threadRef} style={{flex:1,overflowY:"auto",padding:"14px 18px 18px",background:T.bgElevated,display:"flex",flexDirection:"column"}}>
+          {rows.map(r=>{
+            if(r.sep) return (
+              <div key={r.key} style={{display:"flex",justifyContent:"center",margin:"8px 0 12px"}}>
+                <span style={{fontSize:10.5,fontWeight:600,color:T.textMuted,padding:"2px 10px",borderRadius:99,background:T.bgSurface,border:`1px solid ${T.border}`}}>{r.sep}</span>
+              </div>
+            );
+            const m = r.m;
+            if(m.kind==="event") return (
+              <div key={r.key} style={{display:"flex",justifyContent:"center",margin:"6px 0 10px"}}>
+                <span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:11,color:T.textMuted}}>
+                  <span style={{display:"inline-flex",color:/^Resolved/.test(m.text)?T.green:T.textMuted}}>{evIcon(m.text)}</span>
+                  {m.text}<span style={{opacity:.7}}>· {fmtTime(m.at)}</span>
+                </span>
+              </div>
+            );
+            const mine = m.kind==="user"&&m.author===me;
+            const agent = m.kind==="agent";
+            const bubble = {fontSize:12.5,lineHeight:1.55,whiteSpace:"pre-wrap",wordBreak:"break-word",padding:"8px 12px",maxWidth:"100%",
+              borderRadius:mine?"12px 12px 4px 12px":"12px 12px 12px 4px",
+              background:mine?T.accentDim:T.bgSurface,color:T.text,border:`1px solid ${mine?T.accent+"33":T.border}`,boxShadow:"0 1px 1px rgba(0,0,0,.03)"};
+            return (
+              <div key={r.key} style={{display:"flex",flexDirection:mine?"row-reverse":"row",gap:8,marginTop:r.grouped?3:12,alignItems:"flex-start"}}>
+                {!mine&&<div style={{width:28,flexShrink:0}}>{!r.grouped&&<Avatar name={m.author} agent={agent}/>}</div>}
+                <div style={{maxWidth:"80%",display:"flex",flexDirection:"column",alignItems:mine?"flex-end":"flex-start",minWidth:0}}>
+                  {!r.grouped&&!mine&&<div style={{display:"flex",alignItems:"center",gap:6,marginBottom:4,paddingLeft:2}}>
+                    <span style={{fontSize:11.5,fontWeight:700,color:T.text}}>{agent?m.author:"@"+m.author}</span>
+                    {agent&&<span style={{fontSize:9.5,fontWeight:700,padding:"1px 6px",borderRadius:4,background:T.accentDim,color:T.accent}}>Solix Support</span>}
+                  </div>}
+                  <div style={bubble} title={fmtDate(m.at)}>{m.text}</div>
+                  <span style={{fontSize:10,color:T.textMuted,marginTop:3,padding:"0 2px"}}>{mine?"You · ":""}{fmtTime(m.at)}</span>
+                </div>
+              </div>
+            );
+          })}
+          {tk.typing&&<div style={{display:"flex",gap:8,marginTop:10,alignItems:"flex-end"}}>
+            <div style={{width:28,flexShrink:0}}><Avatar name={tk.assignee||"Solix Support"} agent/></div>
+            <div style={{display:"inline-flex",alignItems:"center",gap:4,padding:"11px 14px",borderRadius:"12px 12px 12px 4px",background:T.bgSurface,border:`1px solid ${T.border}`}}>
+              {[0,1,2].map(i=><span key={i} style={{width:6,height:6,borderRadius:"50%",background:T.textMuted,display:"inline-block",animation:`pulse2 1.2s ${i*0.2}s infinite`}}/>)}
+            </div>
+          </div>}
+        </div>
+
+        {/* Composer */}
+        <div style={{padding:"12px 18px 14px",borderTop:`1px solid ${T.border}`,flexShrink:0,background:T.bgSurface}}>
+          <div style={{display:"flex",alignItems:"flex-end",gap:8,padding:"6px 6px 6px 12px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:12}}
+            onFocus={e=>e.currentTarget.style.borderColor=T.accent} onBlur={e=>e.currentTarget.style.borderColor=T.border}>
+            <textarea ref={composerRef} value={reply} onChange={e=>setReply(e.target.value)} rows={1}
+              onKeyDown={e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); send(); } }}
+              placeholder={resolved?"Reply to reopen":"Reply to Solix Support"}
+              style={{flex:1,minHeight:22,maxHeight:120,padding:"5px 0",background:"transparent",border:"none",outline:"none",resize:"none",color:T.text,fontSize:12.5,lineHeight:1.5,fontFamily:"inherit"}}/>
+            <button onClick={send} disabled={!reply.trim()} title={resolved?"Send and reopen":"Send"}
+              style={{width:32,height:32,flexShrink:0,borderRadius:9,border:"none",display:"flex",alignItems:"center",justifyContent:"center",
+                background:reply.trim()?T.accent:T.bgHover,color:reply.trim()?"#fff":T.textMuted,cursor:reply.trim()?"pointer":"default",transition:"background .12s"}}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 8h11M9 3.5L13.5 8 9 12.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            </button>
           </div>
+          <div style={{fontSize:10.5,color:T.textMuted,marginTop:6,paddingLeft:2}}>Enter to send · Shift+Enter for a new line</div>
         </div>
       </div>
     );
