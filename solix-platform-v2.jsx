@@ -6301,6 +6301,46 @@ const TL_ICON = {
   ann:(s=13)=><svg width={s} height={s} viewBox="0 0 16 16" fill="none"><path d="M2.5 6.5v3h2l5 3v-9l-5 3h-2z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round"/><path d="M11.5 6a2.5 2.5 0 010 4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/></svg>,
   share:(s=13)=><svg width={s} height={s} viewBox="0 0 16 16" fill="none"><circle cx="12" cy="3.5" r="2" stroke="currentColor" strokeWidth="1.3"/><circle cx="4" cy="8" r="2" stroke="currentColor" strokeWidth="1.3"/><circle cx="12" cy="12.5" r="2" stroke="currentColor" strokeWidth="1.3"/><path d="M5.8 7l4.4-2.5M5.8 9l4.4 2.5" stroke="currentColor" strokeWidth="1.3"/></svg>,
 };
+// Chat pieces for the asset Activity tab — same look as the Support ticket conversation.
+const ChatAvatar = ({name,size=28})=>{ const ini=String(name||"?").split(/[.\s]/).map(x=>x[0]||"").join("").toUpperCase().slice(0,2);
+  return <div style={{width:size,height:size,borderRadius:"50%",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:size<28?9.5:10.5,fontWeight:700,background:T.bgHover,color:T.textSub,border:`1px solid ${T.border}`}}>{ini}</div>; };
+const _chatTime = (at)=>_tlDay(at)==="Today"?new Date(at).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"}):_agoAny(at);
+const ChatMsg = ({author,text,at,mine,grouped,first,extra})=>(
+  <div style={{display:"flex",flexDirection:mine?"row-reverse":"row",gap:8,marginTop:first?0:grouped?3:12,alignItems:"flex-start"}}>
+    {!mine&&<div style={{width:26,flexShrink:0}}>{!grouped&&<ChatAvatar name={author} size={26}/>}</div>}
+    <div style={{maxWidth:"80%",minWidth:0,display:"flex",flexDirection:"column",alignItems:mine?"flex-end":"flex-start"}}>
+      {!grouped&&!mine&&<div style={{display:"flex",alignItems:"center",gap:6,marginBottom:3,paddingLeft:2}}>
+        <span style={{fontSize:11.5,fontWeight:700,color:T.text}}>{author}</span>{extra}</div>}
+      <div title={new Date(at).toLocaleString()} style={{fontSize:12.5,lineHeight:1.55,wordBreak:"break-word",whiteSpace:"pre-wrap",padding:"7px 11px",color:T.text,
+        borderRadius:mine?"12px 12px 4px 12px":"12px 12px 12px 4px",background:mine?T.accentDim:T.bgSurface,border:`1px solid ${mine?T.accent+"33":T.border}`}}><CollabText text={text}/></div>
+      <span style={{fontSize:10,color:T.textMuted,marginTop:3,padding:"0 2px",display:"inline-flex",alignItems:"center",gap:5}}>
+        {mine?"You · ":""}{_chatTime(at)}{(mine||grouped)&&extra}</span>
+    </div>
+  </div>
+);
+// Auto-growing composer: Enter sends, Shift+Enter adds a line.
+const ChatComposer = ({value,onChange,onSend,placeholder,autoFocus,footer})=>{
+  const ref = useRef(null);
+  useEffect(()=>{ const el=ref.current; if(el){ el.style.height="auto"; el.style.height=Math.min(el.scrollHeight,140)+"px"; } },[value]);
+  const ok = String(value||"").trim().length>0;
+  return (
+    <div style={{flex:1,minWidth:0}}>
+      <div style={{display:"flex",alignItems:"flex-end",gap:8,padding:"6px 6px 6px 12px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:12,transition:"border-color .12s"}}
+        onFocus={e=>e.currentTarget.style.borderColor=T.accent} onBlur={e=>e.currentTarget.style.borderColor=T.border}>
+        <textarea ref={ref} autoFocus={autoFocus} value={value} onChange={e=>onChange(e.target.value)} rows={1} placeholder={placeholder}
+          onKeyDown={e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); if(ok) onSend(); } }}
+          style={{flex:1,minHeight:22,maxHeight:140,padding:"5px 0",background:"transparent",border:"none",outline:"none",resize:"none",color:T.text,fontSize:12.5,lineHeight:1.5,fontFamily:"inherit"}}/>
+        <button onClick={()=>ok&&onSend()} disabled={!ok} title="Send"
+          style={{width:30,height:30,flexShrink:0,borderRadius:8,border:"none",display:"flex",alignItems:"center",justifyContent:"center",
+            background:ok?T.accent:T.bgHover,color:ok?"#fff":T.textMuted,cursor:ok?"pointer":"default",transition:"background .12s"}}>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2 8h11M9 3.5L13.5 8 9 12.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+        </button>
+      </div>
+      {footer}
+    </div>
+  );
+};
+
 const ConversationsPanel = ({objKey,onToast})=>{
   const conv = useConv(); const co = useCollab(); const {role,roleCfg} = useRole(); const me = collabMeOf(roleCfg);
   const isAdmin = role==="Admin"||role==="admin";
@@ -6336,20 +6376,20 @@ const ConversationsPanel = ({objKey,onToast})=>{
   return (
     <div style={{maxWidth:860,display:"flex",flexDirection:"column",gap:18}}>
       {/* Composer */}
-      <div style={{border:`1px solid ${T.border}`,borderRadius:10,background:T.bgSurface,padding:14}}>
-        <textarea value={text} onChange={e=>setText(e.target.value)} rows={3} placeholder="Write a message · @name to mention"
-          onKeyDown={e=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))start();}}
-          style={{..._collabIn,resize:"vertical",background:T.bgElevated}}/>
-        <div style={{display:"flex",alignItems:"center",gap:12,marginTop:10,flexWrap:"wrap"}}>
-          {apps.map(a=>{ const chan=collabRoute(a,o.menu,o.domain).chan; return (
-            <label key={a} style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:12,color:chan?T.textSub:T.textMuted,cursor:chan?"pointer":"default"}}>
-              <input type="checkbox" disabled={!chan} checked={!!chan&&willPost(a)} onChange={e=>setPostTo(p=>({...p,[a]:e.target.checked}))}/>
-              <CollabAppIcon ch={a}/> Post to {chan||"no routed channel"}
-            </label>
-          );})}
-          {apps.length===0&&<span style={{fontSize:11.5,color:T.textMuted}}>Slack and Microsoft Teams not connected · Settings › Channels</span>}
-          <button onClick={start} disabled={!text.trim()} style={{..._collabBtn(true,!text.trim()),marginLeft:"auto"}}>Post</button>
-        </div>
+      <div style={{display:"flex",gap:10,alignItems:"flex-start"}}>
+        <ChatAvatar name={me} size={32}/>
+        <ChatComposer value={text} onChange={setText} onSend={start} placeholder="Start a conversation · @name to mention"
+          footer={<div style={{display:"flex",alignItems:"center",gap:8,marginTop:7,flexWrap:"wrap",paddingLeft:2}}>
+            {apps.map(a=>{ const chan=collabRoute(a,o.menu,o.domain).chan; const on=!!chan&&willPost(a); return (
+              <button key={a} disabled={!chan} onClick={()=>setPostTo(p=>({...p,[a]:!on}))} title={chan?(on?"Will also post to "+chan:"Won't post to "+chan):"No routed channel"}
+                style={{display:"inline-flex",alignItems:"center",gap:5,padding:"2px 9px",borderRadius:99,fontSize:11,fontWeight:600,cursor:chan?"pointer":"default",
+                  border:`1px solid ${on?T.accent+"55":T.border}`,background:on?T.accentDim:"transparent",color:on?T.accent:T.textMuted,opacity:chan?1:.6}}>
+                <CollabAppIcon ch={a} size={10}/>{chan||"No routed channel"}
+                {on&&<svg width="9" height="9" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+              </button>
+            );})}
+            <span style={{fontSize:10.5,color:T.textMuted,marginLeft:"auto"}}>Enter to send · Shift+Enter for a new line</span>
+          </div>}/>
       </div>
 
       {/* Filter */}
@@ -6378,26 +6418,20 @@ const ConversationsPanel = ({objKey,onToast})=>{
                     {th.posted.map((p,j)=><CollabChip key={j} ch={p.ch}>{p.target}</CollabChip>)}
                     {th.resolved&&<span style={{fontSize:10,fontWeight:700,padding:"1px 7px",borderRadius:99,background:"#16a34a14",color:"#16a34a",border:"1px solid #16a34a33"}}>Resolved</span>}
                   </div>
-                  <div style={{...card,opacity:th.resolved?.8:1}}>
-                    <div style={{fontSize:12.5,color:T.text,lineHeight:1.55,wordBreak:"break-word"}}><CollabText text={th.text}/></div>
-                    {th.replies.length>0&&<div style={{marginTop:10,paddingLeft:12,borderLeft:`2px solid ${T.border}`,display:"flex",flexDirection:"column",gap:9}}>
-                      {th.replies.map(r=>(
-                        <div key={r.id}>
-                          <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:2}}>
-                            <span style={{fontSize:12,fontWeight:700,color:T.text}}>{r.author}</span>{when(r.at)}
-                            {r.via!=="EDG"&&<CollabChip ch={r.via==="Slack"?"slack":"teams"}>via {r.via}</CollabChip>}
-                          </div>
-                          <div style={{fontSize:12,color:T.textSub,lineHeight:1.5,wordBreak:"break-word"}}><CollabText text={r.text}/></div>
-                        </div>
-                      ))}
+                  <div style={{...card,padding:0,overflow:"hidden",opacity:th.resolved?.85:1}}>
+                    <div style={{padding:"12px 12px 14px",background:T.bgElevated}}>
+                      {[{id:"root",author:th.author,text:th.text,at:th.at,via:"EDG"},...th.replies].map((m,i,arr)=>{ const p=arr[i-1];
+                        const grouped = i===0 || (p&&p.author===m.author&&m.at-p.at<10*60*1000);
+                        return <ChatMsg key={m.id} author={m.author} text={m.text} at={m.at} mine={m.author===me} grouped={grouped} first={i===0}
+                          extra={m.via&&m.via!=="EDG"?<CollabChip ch={m.via==="Slack"?"slack":"teams"}>via {m.via}</CollabChip>:null}/>; })}
+                    </div>
+                    {replyFor===th.id&&<div style={{padding:"10px 12px",borderTop:`1px solid ${T.border}`}}>
+                      <ChatComposer autoFocus value={replyText} onChange={setReplyText} onSend={()=>sendReply(th.id)}
+                        placeholder={th.posted.length?`Reply · also in ${th.posted.map(p=>p.target).join(", ")}`:"Reply"}/>
                     </div>}
-                    {replyFor===th.id&&<div style={{display:"flex",gap:6,marginTop:10}}>
-                      <input autoFocus value={replyText} onChange={e=>setReplyText(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")sendReply(th.id);}}
-                        placeholder={th.posted.length?`Reply · also in ${th.posted.map(p=>p.target).join(", ")}`:"Reply"} style={{..._collabIn,padding:"6px 10px",fontSize:12}}/>
-                      <button onClick={()=>sendReply(th.id)} disabled={!replyText.trim()} style={_collabBtn(true,!replyText.trim())}>Reply</button>
-                    </div>}
-                    <div style={{display:"flex",alignItems:"center",gap:14,marginTop:8,flexWrap:"wrap"}}>
-                      <button onClick={()=>{setReplyFor(replyFor===th.id?null:th.id);setReplyText("");}} style={act}>Reply</button>
+                    <div style={{display:"flex",alignItems:"center",gap:14,padding:"8px 12px",borderTop:`1px solid ${T.border}`,flexWrap:"wrap"}}>
+                      <span style={{fontSize:11,color:T.textMuted}}>{th.replies.length} repl{th.replies.length===1?"y":"ies"}</span>
+                      <button onClick={()=>{setReplyFor(replyFor===th.id?null:th.id);setReplyText("");}} style={act}>{replyFor===th.id?"Cancel":"Reply"}</button>
                       {canManage(th.author)&&<button onClick={()=>convResolve(th.id,!th.resolved)} style={act}>{th.resolved?"Reopen":"Resolve"}</button>}
                       {apps.filter(a=>!th.posted.some(p=>p.ch===a)&&collabRoute(a,o.menu,o.domain).chan).map(a=>(
                         <button key={a} onClick={()=>{const c=convPostExisting(th.id,a); if(c&&onToast) onToast(`Posted to ${c}`,"success");}} style={{...act,display:"inline-flex",alignItems:"center",gap:4}}>
