@@ -7138,7 +7138,8 @@ const SupportTickets = ({me, jump, onJumped}) => {
   const [selId,setSelId] = useState(null);
   const [filter,setFilter] = useState("open");
   const [q,setQ] = useState("");
-  const blank = {subject:"",description:"",category:"Technical",priority:"Med",asset:""};
+  const [filterOpen,setFilterOpen] = useState(false);
+  const blank ={subject:"",description:"",category:"Technical",priority:"Med",asset:""};
   const [draft,setDraft] = useState(blank);
   const [reply,setReply] = useState("");
   const threadRef = useRef(null);
@@ -7154,7 +7155,7 @@ const SupportTickets = ({me, jump, onJumped}) => {
     ["resolved","Resolved",mine.filter(t=>!isOpen(t)).length],["all","All",mine.length]];
   const ql = q.trim().toLowerCase();
   const list = sorted.filter(t=>filter==="all"||(filter==="open"&&isOpen(t))||(filter==="waiting"&&t.status==="Waiting on you")||(filter==="resolved"&&!isOpen(t)))
-    .filter(t=>!ql||`${t.id} ${t.subject} ${t.description||""} ${t.category} ${t.asset||""}`.toLowerCase().includes(ql));
+    .filter(t=>!ql||`${t.id} ${t.subject} ${t.description||""}`.toLowerCase().includes(ql));
   const res = mine.filter(t=>t.status==="Resolved"&&t.resolvedAt&&t.created);
   const avgH = res.length ? res.reduce((n,t)=>n+(t.resolvedAt-t.created),0)/res.length/3600000 : null;
   const avg = avgH==null ? "—" : avgH<24 ? `${Math.max(1,Math.round(avgH))}h` : `${(avgH/24).toFixed(1)}d`;
@@ -7188,15 +7189,8 @@ const SupportTickets = ({me, jump, onJumped}) => {
             <input autoFocus value={draft.subject} onChange={e=>setDraft(d=>({...d,subject:e.target.value}))} placeholder="Short summary of the issue" style={inp}/></div>
           <div><label style={lbl}>Description</label>
             <textarea value={draft.description} onChange={e=>setDraft(d=>({...d,description:e.target.value}))} rows={5} placeholder="What happened, what you expected, steps to reproduce" style={{...inp,resize:"vertical",lineHeight:1.5}}/></div>
-          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
-            <div><label style={lbl}>Category</label>
-              <select value={draft.category} onChange={e=>setDraft(d=>({...d,category:e.target.value}))} style={inp}>{TICKET_CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
-            <div><label style={lbl}>Priority</label>
-              <select value={draft.priority} onChange={e=>setDraft(d=>({...d,priority:e.target.value}))} style={inp}>{TICKET_PRIORITIES.map(c=><option key={c}>{c}</option>)}</select></div>
-          </div>
-          <div><label style={lbl}>Related asset</label>
-            <input list="tk-assets" value={draft.asset} onChange={e=>setDraft(d=>({...d,asset:e.target.value}))} placeholder="Optional" style={inp}/>
-            <datalist id="tk-assets">{(typeof ASSETS!=="undefined"?ASSETS:[]).slice(0,300).map(a=><option key={a.id} value={a.name}/>)}</datalist></div>
+          <div><label style={lbl}>Priority</label>
+            <select value={draft.priority} onChange={e=>setDraft(d=>({...d,priority:e.target.value}))} style={inp}>{TICKET_PRIORITIES.map(c=><option key={c}>{c}</option>)}</select></div>
         </div>
         <div style={{padding:"12px 18px",borderTop:`1px solid ${T.border}`,display:"flex",justifyContent:"flex-end",gap:8,flexShrink:0}}>
           <button onClick={()=>{setDraft(blank);setView("list");}} style={btn(false)}>Cancel</button>
@@ -7210,9 +7204,9 @@ const SupportTickets = ({me, jump, onJumped}) => {
   if(view==="ticket"&&tk){
     const resolved = tk.status==="Resolved";
     const send = ()=>{ if(!reply.trim()) return; ticketComment(tk.id,reply,me); setReply(""); };
-    const fields = [["Status",<Badge s={tk.status}/>],["Priority",tk.priority],["Category",tk.category],
+    const fields = [["Status",<Badge s={tk.status}/>],["Priority",tk.priority],
       ["Assignee",tk.assignee?`${tk.assignee} · Solix Support`:"Unassigned"],["Raised by","@"+tk.requester],["Created",fmtDate(tk.created)],
-      ["Updated",_agoAny(tk.updated)],["Related asset",tk.asset||"—"]];
+      ["Updated",_agoAny(tk.updated)]];
     return (
       <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
         <div style={{padding:"12px 18px",borderBottom:`1px solid ${T.border}`,flexShrink:0,display:"flex",alignItems:"center",gap:8}}>
@@ -7283,16 +7277,28 @@ const SupportTickets = ({me, jump, onJumped}) => {
           </div>
         ))}
       </div>
-      <div style={{padding:"10px 16px 8px",display:"flex",gap:8,flexShrink:0}}>
+      <div style={{padding:"10px 16px",display:"flex",gap:8,flexShrink:0,borderBottom:`1px solid ${T.border}`,position:"relative"}}>
         <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search tickets" style={{...inp,padding:"7px 11px"}}/>
+        <button onClick={()=>setFilterOpen(o=>!o)} title={`Filter · ${FILTERS.find(f=>f[0]===filter)[1]}`}
+          style={{position:"relative",width:34,height:34,flexShrink:0,borderRadius:8,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",
+            background:filter!=="all"||filterOpen?T.accentDim:T.bgElevated,border:`1px solid ${filter!=="all"||filterOpen?T.accent+"55":T.border}`,color:filter!=="all"||filterOpen?T.accent:T.textSub}}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 3h12l-4.5 5.5V13l-3 1.5V8.5L2 3z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/></svg>
+          {filter!=="all"&&<span style={{position:"absolute",top:-3,right:-3,width:8,height:8,borderRadius:"50%",background:T.accent,border:`1.5px solid ${T.bgSurface}`}}/>}
+        </button>
         <button onClick={()=>{setDraft(blank);setView("new");}} style={{...btn(true),whiteSpace:"nowrap"}}>New ticket</button>
-      </div>
-      <div style={{padding:"0 16px 10px",display:"flex",gap:6,flexWrap:"wrap",flexShrink:0,borderBottom:`1px solid ${T.border}`}}>
-        {FILTERS.map(([k,l,n])=>{ const on=filter===k; return (
-          <button key={k} onClick={()=>setFilter(k)} style={{display:"inline-flex",alignItems:"center",gap:5,padding:"3px 10px",borderRadius:99,fontSize:11.5,fontWeight:on?700:500,cursor:"pointer",
-            border:`1px solid ${on?T.accent:T.border}`,background:on?T.accentDim:"transparent",color:on?T.accent:T.textSub}}>
-            {l}<span style={{fontSize:10,opacity:.75,fontFamily:"'Geist Mono',monospace"}}>{n}</span></button>
-        );})}
+        {filterOpen&&<>
+          <div onClick={()=>setFilterOpen(false)} style={{position:"fixed",inset:0,zIndex:1}}/>
+          <div style={{position:"absolute",top:48,right:112,zIndex:2,minWidth:190,padding:4,background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:9,boxShadow:"0 8px 24px rgba(0,0,0,.14)"}}>
+            {FILTERS.map(([k,l,n])=>{ const on=filter===k; return (
+              <button key={k} onClick={()=>{setFilter(k);setFilterOpen(false);}} style={{width:"100%",display:"flex",alignItems:"center",gap:8,padding:"7px 10px",borderRadius:6,border:"none",cursor:"pointer",textAlign:"left",
+                background:on?T.accentDim:"transparent",color:on?T.accent:T.text,fontSize:12,fontWeight:on?600:400}}
+                onMouseEnter={e=>{if(!on)e.currentTarget.style.background=T.bgHover;}} onMouseLeave={e=>{if(!on)e.currentTarget.style.background="transparent";}}>
+                <span style={{width:12,display:"inline-flex"}}>{on&&<svg width="11" height="11" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/></svg>}</span>
+                <span style={{flex:1}}>{l}</span><span style={{fontSize:10.5,color:T.textMuted,fontFamily:"'Geist Mono',monospace"}}>{n}</span>
+              </button>
+            );})}
+          </div>
+        </>}
       </div>
       <div style={{flex:1,overflowY:"auto"}}>
         {list.length===0&&<div style={{padding:"28px 16px",textAlign:"center",fontSize:12.5,color:T.textMuted}}>No tickets</div>}
@@ -7309,7 +7315,7 @@ const SupportTickets = ({me, jump, onJumped}) => {
               ? <div style={{fontSize:11.5,color:T.accent,marginBottom:3}}>{t.assignee||"Solix Support"} is typing…</div>
               : lm&&<div style={{fontSize:11.5,color:T.textSub,marginBottom:3,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
                   <span style={{fontWeight:600}}>{lm.kind==="agent"?"Solix Support":"You"}:</span> {lm.text}</div>}
-            <div style={{fontSize:11,color:T.textMuted}}>Updated {_agoAny(t.updated)} · {t.priority} · {t.category}{isAdmin&&t.requester!==me?` · @${t.requester}`:""}</div>
+            <div style={{fontSize:11,color:T.textMuted}}>Updated {_agoAny(t.updated)} · {t.priority} priority{isAdmin&&t.requester!==me?` · @${t.requester}`:""}</div>
           </div>
         );})}
       </div>
