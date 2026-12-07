@@ -6301,6 +6301,50 @@ const TL_ICON = {
   ann:(s=13)=><svg width={s} height={s} viewBox="0 0 16 16" fill="none"><path d="M2.5 6.5v3h2l5 3v-9l-5 3h-2z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round"/><path d="M11.5 6a2.5 2.5 0 010 4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/></svg>,
   share:(s=13)=><svg width={s} height={s} viewBox="0 0 16 16" fill="none"><circle cx="12" cy="3.5" r="2" stroke="currentColor" strokeWidth="1.3"/><circle cx="4" cy="8" r="2" stroke="currentColor" strokeWidth="1.3"/><circle cx="12" cy="12.5" r="2" stroke="currentColor" strokeWidth="1.3"/><path d="M5.8 7l4.4-2.5M5.8 9l4.4 2.5" stroke="currentColor" strokeWidth="1.3"/></svg>,
 };
+// Count pill used in filter menus and the active-filter chip.
+const CountPill = ({n,on})=>(
+  <span style={{minWidth:20,height:18,padding:"0 6px",borderRadius:99,display:"inline-flex",alignItems:"center",justifyContent:"center",boxSizing:"border-box",
+    fontSize:11,fontWeight:700,fontVariantNumeric:"tabular-nums",background:on?T.accent:T.bgHover,color:on?"#fff":T.textSub}}>{n}</span>
+);
+// Filter icon + dropdown. options: [[key,label,count]]; "all" is the unfiltered option.
+const FilterMenu = ({options,value,onChange,title="Filter"})=>{
+  const [open,setOpen] = useState(false);
+  const active = value!=="all";
+  return (
+    <div style={{position:"relative",flexShrink:0}}>
+      <button onClick={()=>setOpen(o=>!o)} title={`${title} · ${(options.find(f=>f[0]===value)||[])[1]||""}`}
+        style={{position:"relative",width:34,height:34,borderRadius:8,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",
+          background:active||open?T.accentDim:T.bgElevated,border:`1px solid ${active||open?T.accent+"55":T.border}`,color:active||open?T.accent:T.textSub}}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 3h12l-4.5 5.5V13l-3 1.5V8.5L2 3z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/></svg>
+        {active&&<span style={{position:"absolute",top:-3,right:-3,width:8,height:8,borderRadius:"50%",background:T.accent,border:`1.5px solid ${T.bgSurface}`}}/>}
+      </button>
+      {open&&<>
+        <div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,zIndex:20}}/>
+        <div style={{position:"absolute",top:40,right:0,zIndex:21,minWidth:210,padding:4,background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:10,boxShadow:"0 8px 24px rgba(0,0,0,.14)"}}>
+          <div style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:".06em",padding:"6px 10px 4px"}}>{title}</div>
+          {options.map(([k,l,n])=>{ const on=value===k; return (
+            <button key={k} onClick={()=>{onChange(k);setOpen(false);}} style={{width:"100%",display:"flex",alignItems:"center",gap:8,padding:"7px 10px",borderRadius:7,border:"none",cursor:"pointer",textAlign:"left",
+              background:on?T.accentDim:"transparent",color:on?T.accent:T.text,fontSize:12.5,fontWeight:on?600:400}}
+              onMouseEnter={e=>{if(!on)e.currentTarget.style.background=T.bgHover;}} onMouseLeave={e=>{if(!on)e.currentTarget.style.background="transparent";}}>
+              <span style={{width:12,display:"inline-flex"}}>{on&&<svg width="11" height="11" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/></svg>}</span>
+              <span style={{flex:1}}>{l}</span><CountPill n={n} on={on}/>
+            </button>
+          );})}
+        </div>
+      </>}
+    </div>
+  );
+};
+// Shows the active filter with its count; ✕ returns to All.
+const FilterChip = ({options,value,onChange})=>{ if(value==="all") return null; const o=options.find(f=>f[0]===value); if(!o) return null;
+  return (
+    <span style={{display:"inline-flex",alignItems:"center",gap:6,padding:"3px 4px 3px 10px",borderRadius:99,fontSize:12,fontWeight:600,background:T.accentDim,color:T.accent,border:`1px solid ${T.accent}33`}}>
+      {o[1]}<CountPill n={o[2]} on/>
+      <button onClick={()=>onChange("all")} title="Clear filter" style={{width:18,height:18,borderRadius:99,border:"none",background:"transparent",color:T.accent,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>{Ic.x(9)}</button>
+    </span>
+  );
+};
+
 // Chat pieces for the asset Activity tab — same look as the Support ticket conversation.
 const ChatAvatar = ({name,size=28})=>{ const ini=String(name||"?").split(/[.\s]/).map(x=>x[0]||"").join("").toUpperCase().slice(0,2);
   return <div style={{width:size,height:size,borderRadius:"50%",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:size<28?9.5:10.5,fontWeight:700,background:T.bgHover,color:T.textSub,border:`1px solid ${T.border}`}}>{ini}</div>; };
@@ -6393,12 +6437,12 @@ const ConversationsPanel = ({objKey,onToast})=>{
       </div>
 
       {/* Filter */}
-      <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-        {FILTERS.map(([k,l,n])=>{ const on=filter===k; return (
-          <button key={k} onClick={()=>setFilter(k)} style={{display:"inline-flex",alignItems:"center",gap:6,padding:"4px 12px",borderRadius:99,fontSize:11.5,fontWeight:on?700:500,cursor:"pointer",
-            border:`1px solid ${on?T.accent:T.border}`,background:on?T.accentDim:"transparent",color:on?T.accent:T.textSub}}>
-            {l}<span style={{fontSize:10,opacity:.75,fontFamily:"'Geist Mono',monospace"}}>{n}</span></button>
-        );})}
+      <div style={{display:"flex",alignItems:"center",gap:10}}>
+        {filter==="all"
+          ? <span style={{display:"inline-flex",alignItems:"center",gap:7,fontSize:12.5,fontWeight:600,color:T.textSub}}>All activity<CountPill n={all.length}/></span>
+          : <FilterChip options={FILTERS} value={filter} onChange={setFilter}/>}
+        <span style={{flex:1}}/>
+        <FilterMenu title="Show" options={FILTERS} value={filter} onChange={setFilter}/>
       </div>
 
       {/* Timeline */}
@@ -7172,7 +7216,6 @@ const SupportTickets = ({me, jump, onJumped}) => {
   const [selId,setSelId] = useState(null);
   const [filter,setFilter] = useState("open");
   const [q,setQ] = useState("");
-  const [filterOpen,setFilterOpen] = useState(false);
   const blank ={subject:"",description:"",category:"Technical",priority:"Med",asset:""};
   const [draft,setDraft] = useState(blank);
   const [reply,setReply] = useState("");
@@ -7363,26 +7406,8 @@ const SupportTickets = ({me, jump, onJumped}) => {
       </div>
       <div style={{padding:"10px 16px",display:"flex",gap:8,flexShrink:0,borderBottom:`1px solid ${T.border}`,position:"relative"}}>
         <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search tickets" style={{...inp,padding:"7px 11px"}}/>
-        <button onClick={()=>setFilterOpen(o=>!o)} title={`Filter · ${FILTERS.find(f=>f[0]===filter)[1]}`}
-          style={{position:"relative",width:34,height:34,flexShrink:0,borderRadius:8,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",
-            background:filter!=="all"||filterOpen?T.accentDim:T.bgElevated,border:`1px solid ${filter!=="all"||filterOpen?T.accent+"55":T.border}`,color:filter!=="all"||filterOpen?T.accent:T.textSub}}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 3h12l-4.5 5.5V13l-3 1.5V8.5L2 3z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/></svg>
-          {filter!=="all"&&<span style={{position:"absolute",top:-3,right:-3,width:8,height:8,borderRadius:"50%",background:T.accent,border:`1.5px solid ${T.bgSurface}`}}/>}
-        </button>
+        <FilterMenu title="Status" options={FILTERS} value={filter} onChange={setFilter}/>
         <button onClick={()=>{setDraft(blank);setView("new");}} style={{...btn(true),whiteSpace:"nowrap"}}>New ticket</button>
-        {filterOpen&&<>
-          <div onClick={()=>setFilterOpen(false)} style={{position:"fixed",inset:0,zIndex:1}}/>
-          <div style={{position:"absolute",top:48,right:112,zIndex:2,minWidth:190,padding:4,background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:9,boxShadow:"0 8px 24px rgba(0,0,0,.14)"}}>
-            {FILTERS.map(([k,l,n])=>{ const on=filter===k; return (
-              <button key={k} onClick={()=>{setFilter(k);setFilterOpen(false);}} style={{width:"100%",display:"flex",alignItems:"center",gap:8,padding:"7px 10px",borderRadius:6,border:"none",cursor:"pointer",textAlign:"left",
-                background:on?T.accentDim:"transparent",color:on?T.accent:T.text,fontSize:12,fontWeight:on?600:400}}
-                onMouseEnter={e=>{if(!on)e.currentTarget.style.background=T.bgHover;}} onMouseLeave={e=>{if(!on)e.currentTarget.style.background="transparent";}}>
-                <span style={{width:12,display:"inline-flex"}}>{on&&<svg width="11" height="11" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/></svg>}</span>
-                <span style={{flex:1}}>{l}</span><span style={{fontSize:10.5,color:T.textMuted,fontFamily:"'Geist Mono',monospace"}}>{n}</span>
-              </button>
-            );})}
-          </div>
-        </>}
       </div>
       <div style={{flex:1,overflowY:"auto"}}>
         {list.length===0&&<div style={{padding:"28px 16px",textAlign:"center",fontSize:12.5,color:T.textMuted}}>No tickets</div>}
