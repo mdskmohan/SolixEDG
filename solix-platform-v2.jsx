@@ -5860,10 +5860,13 @@ const _convPing = (o,ev,to,title,body)=>{ const who=[...new Set((to||[]).filter(
 const _convPost = (ch,o,title,body,extra)=>{ const {chan,via}=collabRoute(ch,o.menu,o.domain); if(!chan) return null; _collabLog({ch,kind:"channel",target:chan,via,title,body,at:Date.now(),uniq:true,...extra}); return chan; };
 
 // Conversations
-const convStart = (objKey,text,me,postTo=[])=>{
+// targets: [{ch, target}] — the Slack / Teams channels the poster picked (channels only, never a DM).
+const convStart = (objKey,text,me,targets=[])=>{
   const t=String(text||"").trim(); if(!t) return null; const o=collabObj(objKey);
-  const id=_convNext("cv"); const posted=[];
-  postTo.filter(ch=>collabFeat(ch,"conversations")).forEach(ch=>{ const chan=_convPost(ch,o,`${o.label} · conversation`,`@${me}: ${t}`,{conv:id}); if(chan) posted.push({ch,target:chan}); });
+  const id=_convNext("cv"); const posted=[]; const at=Date.now();
+  targets.filter(x=>x&&x.target&&collabFeat(x.ch,"conversations")).forEach(x=>{
+    _collabLog({ch:x.ch,kind:"channel",target:x.target,via:`Posted by @${me}`,title:`${o.label} · conversation`,body:`@${me}: ${t}`,at,uniq:true,conv:id});
+    posted.push({ch:x.ch,target:x.target}); });
   _conv={..._conv,threads:[{id,obj:objKey,author:me,text:t,at:Date.now(),resolved:false,posted,replies:[]},..._conv.threads]};
   _convNotify(); if(posted.length) _collabNotify();
   _convPing(o,"conv_mention",convMentions(t).filter(u=>u!==me),`Mentioned by @${me} · ${o.label}`,t);
@@ -6385,6 +6388,50 @@ const ChatComposer = ({value,onChange,onSend,placeholder,autoFocus,footer})=>{
   );
 };
 
+// Pick Slack / Teams channels for a conversation. value/onChange: [{ch, target}].
+const CollabChannelPicker = ({apps,value,onChange})=>{
+  const [open,setOpen] = useState(false); const [q,setQ] = useState("");
+  const has = (ch,c)=>value.some(x=>x.ch===ch&&x.target===c);
+  const toggle = (ch,c)=>onChange(has(ch,c)?value.filter(x=>!(x.ch===ch&&x.target===c)):[...value,{ch,target:c}]);
+  const ql = q.trim().toLowerCase();
+  return (
+    <div style={{position:"relative"}}>
+      <button onClick={()=>{setOpen(o=>!o);setQ("");}} style={{display:"inline-flex",alignItems:"center",gap:4,padding:"2px 9px",borderRadius:99,fontSize:11,fontWeight:600,cursor:"pointer",
+        border:`1px dashed ${T.border}`,background:"transparent",color:T.textSub}}>
+        <svg width="9" height="9" viewBox="0 0 10 10" fill="none"><path d="M5 1v8M1 5h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>Channel
+      </button>
+      {open&&<>
+        <div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,zIndex:20}}/>
+        <div style={{position:"absolute",top:26,left:0,zIndex:21,width:260,maxHeight:320,display:"flex",flexDirection:"column",background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:10,boxShadow:"0 8px 24px rgba(0,0,0,.14)",overflow:"hidden"}}>
+          <div style={{padding:8,borderBottom:`1px solid ${T.border}`}}>
+            <input autoFocus value={q} onChange={e=>setQ(e.target.value)} placeholder="Find a channel"
+              style={{width:"100%",padding:"6px 9px",fontSize:12,background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:7,color:T.text,outline:"none",boxSizing:"border-box"}}/>
+          </div>
+          <div style={{overflowY:"auto",padding:4}}>
+            {apps.map(ch=>{ const list=COLLAB_APPS[ch].channels.filter(c=>!ql||c.toLowerCase().includes(ql)); if(!list.length) return null; return (
+              <div key={ch}>
+                <div style={{display:"flex",alignItems:"center",gap:6,fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:".06em",padding:"6px 8px 4px"}}>
+                  <CollabAppIcon ch={ch} size={10}/>{COLLAB_APPS[ch].label}</div>
+                {list.map(c=>{ const on=has(ch,c); return (
+                  <button key={c} onClick={()=>toggle(ch,c)} style={{width:"100%",display:"flex",alignItems:"center",gap:8,padding:"6px 8px",borderRadius:6,border:"none",cursor:"pointer",textAlign:"left",
+                    background:on?T.accentDim:"transparent",color:on?T.accent:T.text,fontSize:12,fontWeight:on?600:400}}
+                    onMouseEnter={e=>{if(!on)e.currentTarget.style.background=T.bgHover;}} onMouseLeave={e=>{if(!on)e.currentTarget.style.background="transparent";}}>
+                    <span style={{width:14,height:14,borderRadius:4,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",border:`1.5px solid ${on?T.accent:T.border}`,background:on?T.accent:"transparent"}}>
+                      {on&&<svg width="9" height="9" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="#fff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+                    </span>
+                    <span style={{flex:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{c}</span>
+                  </button>
+                );})}
+              </div>
+            );})}
+            {apps.every(ch=>!COLLAB_APPS[ch].channels.some(c=>!ql||c.toLowerCase().includes(ql)))&&<div style={{padding:"10px 8px",fontSize:12,color:T.textMuted}}>No channels</div>}
+          </div>
+        </div>
+      </>}
+    </div>
+  );
+};
+
 const ConversationsPanel = ({objKey,onToast})=>{
   const conv = useConv(); const co = useCollab(); const {role,roleCfg} = useRole(); const me = collabMeOf(roleCfg);
   const isAdmin = role==="Admin"||role==="admin";
@@ -6392,8 +6439,10 @@ const ConversationsPanel = ({objKey,onToast})=>{
   const canManage = (by)=>by===me||isAdmin||o.resp.includes(me);
   const apps = ["slack","teams"].filter(ch=>co[ch].connected&&(co[ch].features||{}).conversations!==false);
   const [text,setText] = useState("");
-  const [postTo,setPostTo] = useState({});
-  const willPost = (a)=>postTo[a]!==undefined?postTo[a]:true;
+  // Channels to post to: routed channel per app by default; the poster can change them.
+  const defaultTargets = apps.map(a=>({ch:a,target:collabRoute(a,o.menu,o.domain).chan})).filter(x=>x.target);
+  const [picked,setPicked] = useState(null);
+  const targets = picked||defaultTargets;
   const [replyFor,setReplyFor] = useState(null); const [replyText,setReplyText] = useState("");
   const [filter,setFilter] = useState("all");
   const all = [
@@ -6405,7 +6454,7 @@ const ConversationsPanel = ({objKey,onToast})=>{
     ["ann","Announcements",all.filter(x=>x.kind==="ann").length],["share","Shares",all.filter(x=>x.kind==="share").length]];
   const items = all.filter(x=>filter==="all"||x.kind===filter).sort((a,b)=>b.at-a.at);
   const groups = []; items.forEach(x=>{ const d=_tlDay(x.at); const g=groups[groups.length-1]; if(g&&g.day===d) g.items.push(x); else groups.push({day:d,items:[x]}); });
-  const start = ()=>{ const r=convStart(objKey,text,me,apps.filter(a=>willPost(a)&&collabRoute(a,o.menu,o.domain).chan)); if(!r) return; setText("");
+  const start = ()=>{ const r=convStart(objKey,text,me,targets); if(!r) return; setText(""); setPicked(null);
     onToast&&onToast(r.posted.length?`Posted to ${r.posted.map(p=>p.target).join(", ")}`:"Posted","success"); };
   const sendReply = (id)=>{ if(!replyText.trim()) return; convReply(id,replyText,me); setReplyText(""); };
   const initials = (h)=>String(h||"?").split(".").map(x=>x[0]||"").join("").toUpperCase().slice(0,2);
@@ -6423,15 +6472,17 @@ const ConversationsPanel = ({objKey,onToast})=>{
       <div style={{display:"flex",gap:10,alignItems:"flex-start"}}>
         <ChatAvatar name={me} size={32}/>
         <ChatComposer value={text} onChange={setText} onSend={start} placeholder="Start a conversation · @name to mention"
-          footer={<div style={{display:"flex",alignItems:"center",gap:8,marginTop:7,flexWrap:"wrap",paddingLeft:2}}>
-            {apps.map(a=>{ const chan=collabRoute(a,o.menu,o.domain).chan; const on=!!chan&&willPost(a); return (
-              <button key={a} disabled={!chan} onClick={()=>setPostTo(p=>({...p,[a]:!on}))} title={chan?(on?"Will also post to "+chan:"Won't post to "+chan):"No routed channel"}
-                style={{display:"inline-flex",alignItems:"center",gap:5,padding:"2px 9px",borderRadius:99,fontSize:11,fontWeight:600,cursor:chan?"pointer":"default",
-                  border:`1px solid ${on?T.accent+"55":T.border}`,background:on?T.accentDim:"transparent",color:on?T.accent:T.textMuted,opacity:chan?1:.6}}>
-                <CollabAppIcon ch={a} size={10}/>{chan||"No routed channel"}
-                {on&&<svg width="9" height="9" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></svg>}
-              </button>
-            );})}
+          footer={<div style={{display:"flex",alignItems:"center",gap:6,marginTop:7,flexWrap:"wrap",paddingLeft:2}}>
+            {apps.length>0&&<span style={{fontSize:11,fontWeight:600,color:T.textMuted,marginRight:2}}>Also post to</span>}
+            {targets.map(x=>(
+              <span key={x.ch+x.target} style={{display:"inline-flex",alignItems:"center",gap:5,padding:"2px 4px 2px 9px",borderRadius:99,fontSize:11,fontWeight:600,
+                border:`1px solid ${T.accent}55`,background:T.accentDim,color:T.accent}}>
+                <CollabAppIcon ch={x.ch} size={10}/>{x.target}
+                <button onClick={()=>setPicked(targets.filter(y=>!(y.ch===x.ch&&y.target===x.target)))} title="Remove"
+                  style={{width:16,height:16,borderRadius:99,border:"none",background:"transparent",color:T.accent,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>{Ic.x(8)}</button>
+              </span>
+            ))}
+            {apps.length>0&&<CollabChannelPicker apps={apps} value={targets} onChange={setPicked}/>}
             <span style={{fontSize:10.5,color:T.textMuted,marginLeft:"auto"}}>Enter to send · Shift+Enter for a new line</span>
           </div>}/>
       </div>
