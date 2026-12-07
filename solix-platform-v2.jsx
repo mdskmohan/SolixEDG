@@ -5676,18 +5676,16 @@ const COLLAB_APPS = {
     unmatched:[]},
 };
 const COLLAB_DOMAINS = ["Commerce","Finance","Product","Platform","Procurement","Marketing","ML"];
-const _collabInit = ()=>({connected:false, org:"", connectedBy:"", connectedAt:"", defaultChannel:"", dm:true, routes:[], features:{}, supportChannel:""});
+const _collabInit = ()=>({connected:false, org:"", connectedBy:"", connectedAt:"", defaultChannel:"", dm:true, routes:[], features:{}});
 // Connection settings persist (a real install is stored server-side); the message log does not.
 const _COLLAB_KEY = "edg.collab.v1";
 const _collabLoad = ()=>{ try{ const v=JSON.parse(localStorage.getItem(_COLLAB_KEY)||"null"); return v&&v.slack&&v.teams?v:null; }catch(e){ return null; } };
 const _collabSaved = _collabLoad();
-let _collab = {slack:{..._collabInit(),...(_collabSaved?.slack||{})}, teams:{..._collabInit(),...(_collabSaved?.teams||{})}, log:[],
-  // Each person links their own Slack / Teams account before sharing or attaching threads (Atlan model).
-  accounts:_collabSaved?.accounts||{slack:{}, teams:{}}};
+let _collab = {slack:{..._collabInit(),...(_collabSaved?.slack||{})}, teams:{..._collabInit(),...(_collabSaved?.teams||{})}, log:[]};
 let _chPrefs = _collabSaved?.prefs||{slack:{}, teams:{}}; // personal DM preference per event; missing = on
 let _collabSeq = 0;
 const _collabSubs = new Set();
-const _collabNotify = ()=>{ try{ localStorage.setItem(_COLLAB_KEY, JSON.stringify({slack:_collab.slack, teams:_collab.teams, prefs:_chPrefs, accounts:_collab.accounts})); }catch(e){} _collabSubs.forEach(f=>f()); };
+const _collabNotify = ()=>{ try{ localStorage.setItem(_COLLAB_KEY, JSON.stringify({slack:_collab.slack, teams:_collab.teams, prefs:_chPrefs})); }catch(e){} _collabSubs.forEach(f=>f()); };
 const collabSet = (ch,patch)=>{ _collab={..._collab,[ch]:{..._collab[ch],...patch}}; _collabNotify(); };
 const chPrefSet = (ch,ev,on)=>{ _chPrefs={..._chPrefs,[ch]:{..._chPrefs[ch],[ev]:on}}; _collabNotify(); };
 const chPrefSetMenu = (ch,menuKey,on)=>{ const g=NOTIF_CATALOG.find(x=>x.key===menuKey); if(!g)return; const next={..._chPrefs[ch]}; g.events.forEach(e=>{next[e.ev]=on;}); _chPrefs={..._chPrefs,[ch]:next}; _collabNotify(); };
@@ -5725,12 +5723,11 @@ const _collabDeliver = (n)=>{
 const collabTest = (ch)=>{ const c=_collab[ch]; const target=c.defaultChannel||COLLAB_APPS[ch].channels[0]; _collabLog({ch,kind:"channel",target,via:"Test",title:"Test message · Solix EDG",body:`Connected to ${COLLAB_APPS[ch].label}. Notifications routed here will appear like this.`,at:Date.now()}); _collabNotify(); };
 const _agoShort = (at)=>{ const m=Math.round((Date.now()-at)/60000); return m<1?"just now":m<60?`${m}m ago`:`${Math.round(m/60)}h ago`; };
 
-// ── Inbound: people using EDG from Slack / Teams ─────────────────────────────
-//   • Paste an EDG link  → link preview (metadata only: owner, steward, status, quality, tags)
-//   • /edg search <text> → assets + glossary terms, only visible to the sender
-//   • @EDG <question> or /edg ask <question> → the Copilot (aiAsk), run with the
-//     SENDER's role. Answers are only visible to the sender, so a channel never
-//     shows something another member's role would mask.
+// ── What comes back from Slack / Teams ───────────────────────────────────────
+// EDG is one-way: it posts to channels and DMs. The only thing it reads back is a
+// reply in a thread EDG started (a conversation or an incident), and only while
+// Reply sync is on. Every other message in the channel is dropped on arrival:
+// no commands, no link previews, no buttons, nothing stored.
 const collabLink = (kind,id)=>`${typeof location!=="undefined"?location.origin:"https://edg"}/${kind}/${encodeURIComponent(id)}`;
 const _collabStrip = (t)=>String(t||"").replace(/\*\*/g,"").replace(/\*/g,"");
 const _collabUnfurl = (text)=>{
@@ -5748,74 +5745,30 @@ const _collabUnfurl = (text)=>{
   return {title:t.term, body:def.length>180?def.slice(0,180)+"…":def,
     kv:[["Owner",t.owner||"—"],["Steward",t.steward||"—"],["Status",t.cert||t.status||"—"],["Domain",t.domain||"—"]]};
 };
-const _collabSearch = (q)=>{
-  const s=q.toLowerCase().trim(); if(!s) return {title:"Search", body:"Usage: /edg search <text>", ephemeral:true};
-  const assets=(typeof ASSETS!=="undefined"?ASSETS:[]).filter(a=>a.name.toLowerCase().includes(s)||(a.description||"").toLowerCase().includes(s)||(a.tags||[]).some(x=>String(x).toLowerCase().includes(s))).slice(0,5);
-  const terms=(typeof _gtState!=="undefined"?_gtState:[]).filter(t=>(t.term||"").toLowerCase().includes(s)||(t.abbr||"").toLowerCase()===s).slice(0,3);
-  const lines=[...assets.map(a=>({t:a.name,sub:[a.type,a.domain,a.cert].filter(Boolean).join(" · ")})),...terms.map(t=>({t:t.term,sub:["Glossary term",t.domain,t.cert||t.status].filter(Boolean).join(" · ")}))];
-  return {title:`${lines.length} result${lines.length===1?"":"s"} for "${q.trim()}"`, lines, ephemeral:true, open:"Open search in EDG"};
-};
-const _collabAsk = (q,role)=>{
-  if(!q.trim()) return {title:"Ask the Copilot", body:"Usage: @EDG <question>", ephemeral:true};
-  let ans; try{ ans=aiAsk(q,{role,scope:"auto",asset:null}); }catch(err){ return {title:"The Copilot could not answer", body:String((err&&err.message)||err), ephemeral:true}; }
-  const texts=[], lines=[]; let kv=null;
-  (ans.blocks||[]).forEach(b=>{
-    if(b.kind==="text") texts.push(_collabStrip(b.text));
-    else if(b.kind==="kv") kv=(b.rows||[]).map(r=>Array.isArray(r)?[r[0],_collabStrip(r[1])]:[r.k||r.label,_collabStrip(r.v||r.value)]);
-    else if(b.kind==="refusal") texts.push(_collabStrip(b.reason));
-    else if(b.kind==="data") texts.push("Answered with data — open it in the Copilot to see the result.");
-    else if(Array.isArray(b.rows)) b.rows.slice(0,5).forEach(r=>lines.push({t:r.name||r.term||r.asset||r.title||r.policy||String((r&&r[0])||""),sub:b.label||""}));
-  });
-  return {title:_collabStrip(ans.headline||"Answer"), body:texts.slice(0,3).join("\n"), kv, lines:lines.slice(0,6), ephemeral:true,
-    sources:(ans.trace||[]).map(t=>t.name).filter(Boolean).slice(0,4), open:"Open in Copilot"};
-};
-const COLLAB_HELP = {title:"Solix EDG commands", ephemeral:true, lines:[
-  {t:"/edg search <text>",sub:"Assets and glossary terms"},
-  {t:"@EDG <question>  ·  /edg ask <question>",sub:"Ask the Copilot"},
-  {t:"Paste an EDG link",sub:"Preview an asset or term"},
-  {t:"/edg share <asset or term>",sub:"Post a preview card to this channel"},
-  {t:"/edg help <question>",sub:"Answers from the EDG docs"},
-  {t:"/edg ticket <issue>",sub:"Raise a support ticket"},
-  {t:"Message ⋯ › Attach to asset",sub:"Link this thread to an asset or term"}]};
-// A message sent in the connected app's default channel by `me` (role = their EDG role).
-const collabPost = (ch,text,me,role)=>{
+// A message posted straight into the channel, not in an EDG thread. EDG drops it.
+const collabPost = (ch,text,me)=>{
   const t=String(text||"").trim(); if(!t) return;
   const c=_collab[ch]; const chan=c.defaultChannel||COLLAB_APPS[ch].channels[0];
-  let reply=null;
-  if(/^\/edg\s+search\b/i.test(t)) reply=_collabSearch(t.replace(/^\/edg\s+search\s*/i,""));
-  else if(/^\/edg\s+share\b/i.test(t)) reply=_collabShareCmd(ch,t.replace(/^\/edg\s+share\s*/i,""));
-  else if(/^\/edg\s+help\s+\S/i.test(t)) reply=_collabHelp(ch,t.replace(/^\/edg\s+help\s*/i,""));
-  else if(/^\/edg\s+ticket\b/i.test(t)) reply=_collabTicketCmd(ch,t.replace(/^\/edg\s+ticket\s*/i,""),me);
-  else if(/^\/edg\s+ask\b/i.test(t)) reply=_collabAsk(t.replace(/^\/edg\s+ask\s*/i,""),role);
-  else if(/^\/edg\b/i.test(t)) reply=COLLAB_HELP;
-  else if(/(^|\s)@EDG\b/i.test(t)) reply=_collabAsk(t.replace(/@EDG\b/ig,"").trim(),role);
-  else reply=_collabUnfurl(t);
-  _collabLog({ch,kind:"user",target:chan,via:"Message",author:me,text:t,reply,at:Date.now()});
+  _collabLog({ch,kind:"user",target:chan,via:"Message",author:me,text:t,at:Date.now()});
   _collabNotify();
 };
 
-// ── Collaboration in Slack / Teams (Atlan model) ─────────────────────────────
-//   • Share an asset or term to a channel or a person (preview card)
-//   • Conversations on an object — optionally posted to the routed channel; replies
-//     made in the chat thread come back to the object, and the other way round
-//   • Chat threads attached to an object (message action, or a pasted thread link)
-//   • Announcements on an object, posted to the routed channel
-//   • Incident cards with Acknowledge / Assign to me / Resolve and a reply thread
-//   • Help & Support: /edg help, /edg ticket, and a support-channel card per ticket
-// Kept: ids, authors, what was written in EDG, and a one-line preview of an
-// attached thread. A channel's history is never copied in.
+// ── Collaboration in Slack / Teams (one-way + reply sync) ─────────────────────
+//   Out (EDG → chat): notifications, shares, conversations, announcements,
+//   incident alerts. Each card has an "Open in EDG" link and no other buttons.
+//   Back (chat → EDG): only replies in the thread under an EDG conversation or
+//   incident post, while Reply sync is on. Authors are matched by email.
+// Kept: ids, authors, what was written in EDG and the synced replies. A channel's
+// history is never copied in.
 const COLLAB_FEATURES = [
-  {k:"conversations", l:"Conversations",    d:"Post to the routed channel · replies sync both ways"},
+  {k:"conversations", l:"Conversations",    d:"Post to the routed channel"},
+  {k:"replies",       l:"Reply sync",       d:"Replies in EDG's threads are added to the object"},
   {k:"share",         l:"Share",            d:"Assets and terms to a channel or person"},
-  {k:"threads",       l:"Thread linking",   d:"Attach a chat thread to an asset or term"},
   {k:"announcements", l:"Announcements",    d:"Post to the routed channel"},
-  {k:"incidents",     l:"Incident actions", d:"Acknowledge · assign · resolve"},
-  {k:"support",       l:"Help & tickets",   d:"/edg help · /edg ticket"},
+  {k:"incidents",     l:"Incident alerts",  d:"Post to the routed channel"},
 ];
 const collabFeat = (ch,k)=>!!(_collab[ch]&&_collab[ch].connected&&((_collab[ch].features||{})[k]!==false));
 const collabAppsFor = (k)=>["slack","teams"].filter(ch=>collabFeat(ch,k));
-const collabAcct = (ch,me)=>!!(((_collab.accounts||{})[ch]||{})[me]);
-const collabAcctSet = (ch,me,on)=>{ const a=_collab.accounts||{slack:{},teams:{}}; _collab={..._collab,accounts:{...a,[ch]:{...(a[ch]||{}),[me]:on}}}; _collabNotify(); };
 const collabMeOf = (roleCfg)=>((roleCfg&&roleCfg.email)||"you@jnj").split("@")[0];
 const collabRoute = (ch,menu,dom)=>{ const c=_collab[ch]; const r=c.routes.find(x=>x.channel&&(!x.menu||x.menu===menu)&&(!x.domain||x.domain===dom)); return {chan:r?.channel||c.defaultChannel, via:r?"Route":"Default channel"}; };
 
@@ -5838,31 +5791,26 @@ const collabFindObj = (q)=>{
   const t=(typeof _gtState!=="undefined"?_gtState:[]).find(x=>(x.term||"").toLowerCase()===s||(x.abbr||"").toLowerCase()===s); return t?"term:"+t.id:null;
 };
 
-const _CONV_KEY = "edg.collab.conv.v2";
+const _CONV_KEY = "edg.collab.conv.v3";
 const _convSeed = ()=>{ const h=3600000, now=Date.now(); return {seq:20,
   threads:[
     {id:"cv1",obj:"asset:orders",author:"dev.patel",text:"Is status = 'refunded_pending' a valid value now? The accepted-values check on status fails on it.",at:now-26*h,resolved:false,
       posted:[{ch:"slack",target:"#commerce-data"}],
       replies:[{id:"cv1r1",author:"maya.chen",text:"Yes, finance added it last sprint. I'll add it to the check.",at:now-25*h,via:"Slack"}]},
     {id:"cv2",obj:"term:t1",author:"lisa.ray",text:"@maya.chen does CLV include returns, or is it net of returns?",at:now-30*h,resolved:false,posted:[],replies:[]},
-    {id:"cv3",obj:"asset:orders",author:"priya.nair",at:now-49*h,resolved:true,posted:[],replies:[],
-      text:"Root cause of the late load is in this thread https://jnj-data.slack.com/archives/%23data-eng-oncall/p1732300000",
-      refs:[{ch:"slack",url:"https://jnj-data.slack.com/archives/%23data-eng-oncall/p1732300000",channel:"#data-eng-oncall",author:"james.oh",
-        text:"Consumer group on order-events was rebalancing for 40 minutes; offsets caught up at 06:10."}]},
+    {id:"cv3",obj:"asset:orders",author:"priya.nair",at:now-49*h,resolved:true,posted:[{ch:"slack",target:"#data-eng-oncall"}],
+      text:"orders load ran 40 minutes late. Anyone know why?",
+      replies:[{id:"cv3r1",author:"james.oh",text:"Consumer group on order-events was rebalancing for 40 minutes; offsets caught up at 06:10.",at:now-48*h,via:"Slack"}]},
   ],
   shares:[
     {id:"sh1",obj:"asset:orders",ch:"slack",target:"#commerce-data",by:"maya.chen",note:"Source of truth for order reporting",at:now-72*h},
-  ],
-  links:[
-    {id:"lk1",obj:"asset:orders",ch:"slack",channel:"#data-eng-oncall",author:"priya.nair",by:"priya.nair",replies:4,at:now-50*h,
-      text:"orders load ran 40 minutes late — upstream lag on the order-events topic",url:"https://jnj-data.slack.com/archives/C04ONCALL/p1732300000"},
   ],
   announcements:[
     {id:"an1",obj:"asset:orders",type:"Warning",title:"Backfill in progress",body:"Orders from Nov 21–22 are being reloaded. Row counts will change until Nov 24.",by:"maya.chen",at:now-6*h,posted:[]},
   ],
   tickets:[
     {id:"TKT-003",subject:"Export to CSV broken in compliance report",status:"Resolved",priority:"Low",category:"Reports",requester:"dev.patel",source:"EDG",created:now-168*h,updated:now-48*h},
-    {id:"TKT-002",subject:"Data quality rule not triggering on new records",status:"Open",priority:"Med",category:"Quality",requester:"dev.patel",source:"Slack",created:now-72*h,updated:now-24*h},
+    {id:"TKT-002",subject:"Data quality rule not triggering on new records",status:"Open",priority:"Med",category:"Quality",requester:"dev.patel",source:"EDG",created:now-72*h,updated:now-24*h},
     {id:"TKT-001",subject:"Lineage view not loading for orders table",status:"In Progress",priority:"High",category:"Technical",requester:"dev.patel",source:"EDG",created:now-48*h,updated:now-4*h},
   ].reverse()};};
 const _convLoad = ()=>{ try{ const v=JSON.parse(localStorage.getItem(_CONV_KEY)||"null"); return v&&Array.isArray(v.threads)&&Array.isArray(v.tickets)?v:null; }catch(e){ return null; } };
@@ -5878,22 +5826,12 @@ const _convPing = (o,ev,to,title,body)=>{ const who=[...new Set((to||[]).filter(
   pushNotif({category:o.kind==="term"?"Glossary":"Catalog",type:ev==="incident_assigned"?"assigned":"field_updated",event:ev,title,body,nav:o.nav,navArg:o.navArg||undefined,asset:o.asset||null,to:who,dmOnly:true}); };
 const _convPost = (ch,o,title,body,extra)=>{ const {chan,via}=collabRoute(ch,o.menu,o.domain); if(!chan) return null; _collabLog({ch,kind:"channel",target:chan,via,title,body,at:Date.now(),uniq:true,...extra}); return chan; };
 
-// A Slack / Teams thread link pasted into a message unfurls into a thread card on the timeline.
-const COLLAB_URL_RE = /https?:\/\/[^\s]+/g;
-const _convThreadRefs = (text)=>(String(text||"").match(COLLAB_URL_RE)||[]).map(u=>{
-  const ch=collabParseThreadUrl(u); if(!ch) return null;
-  const m=u.match(ch==="slack"?/archives\/([^/?#]+)/:/l\/message\/([^/?#]+)/); let seg=""; try{ seg=m?decodeURIComponent(m[1]):""; }catch(e){}
-  const chan=COLLAB_APPS[ch].channels.includes(seg)?seg:"";
-  const last=chan?_collab.log.find(e=>e.ch===ch&&e.target===chan&&e.kind==="user"):null;
-  return {ch,url:u,channel:chan||(ch==="slack"?"Slack thread":"Teams thread"),text:last?last.text:"",author:last?last.author:""};
-}).filter(Boolean);
-
 // Conversations
 const convStart = (objKey,text,me,postTo=[])=>{
   const t=String(text||"").trim(); if(!t) return null; const o=collabObj(objKey);
   const id=_convNext("cv"); const posted=[];
   postTo.filter(ch=>collabFeat(ch,"conversations")).forEach(ch=>{ const chan=_convPost(ch,o,`${o.label} · conversation`,`@${me}: ${t}`,{conv:id}); if(chan) posted.push({ch,target:chan}); });
-  _conv={..._conv,threads:[{id,obj:objKey,author:me,text:t,at:Date.now(),resolved:false,posted,replies:[],refs:_convThreadRefs(t)},..._conv.threads]};
+  _conv={..._conv,threads:[{id,obj:objKey,author:me,text:t,at:Date.now(),resolved:false,posted,replies:[]},..._conv.threads]};
   _convNotify(); if(posted.length) _collabNotify();
   _convPing(o,"conv_mention",convMentions(t).filter(u=>u!==me),`Mentioned by @${me} · ${o.label}`,t);
   return {id,posted};
@@ -5905,32 +5843,13 @@ const convPostExisting = (id,ch)=>{
 };
 const convReply = (id,text,me,via="EDG")=>{
   const t=String(text||"").trim(); const th=_conv.threads.find(x=>x.id===id); if(!th||!t) return;
-  const r={id:_convNext("r"),author:me,text:t,at:Date.now(),via,refs:_convThreadRefs(t)};
+  const r={id:_convNext("r"),author:me,text:t,at:Date.now(),via};
   _conv={..._conv,threads:_conv.threads.map(x=>x.id===id?{...x,replies:[...x.replies,r]}:x)}; _convNotify(); if(th.posted.length) _collabNotify();
   const o=collabObj(th.obj);
   if(th.author!==me) _convPing(o,"conv_reply",[th.author],`Reply from @${me} · ${o.label}`,t);
   _convPing(o,"conv_mention",convMentions(t).filter(u=>u!==me&&u!==th.author),`Mentioned by @${me} · ${o.label}`,t);
 };
 const convResolve = (id,on)=>{ _conv={..._conv,threads:_conv.threads.map(x=>x.id===id?{...x,resolved:on}:x)}; _convNotify(); };
-
-// Chat threads attached to an object
-const collabParseThreadUrl = (url)=>{ const u=String(url||"").trim(); if(/slack\.com\/archives\//i.test(u)) return "slack"; if(/teams\.microsoft\.com\/l\/message\//i.test(u)) return "teams"; return null; };
-const convLink = (objKey,{ch,channel,text,author,by,url,replies=0})=>{
-  const id=_convNext("lk"); _conv={..._conv,links:[{id,obj:objKey,ch,channel,text,author,by,url:url||"",replies,at:Date.now()},..._conv.links]}; _convNotify(); return id;
-};
-const convUnlink = (id)=>{ _conv={..._conv,links:_conv.links.filter(x=>x.id!==id)}; _convNotify(); };
-const collabThreadUrl = (ch,channel,at)=>ch==="slack"
-  ? `https://${COLLAB_APPS.slack.org}/archives/${encodeURIComponent(channel)}/p${at}`
-  : `https://teams.microsoft.com/l/message/${encodeURIComponent(channel)}/${at}`;
-// "Attach to asset" — the message action on a chat message.
-const collabAttach = (entryId,objKey,me)=>{
-  const e=_collab.log.find(x=>x.id===entryId); if(!e) return null;
-  if(!collabFeat(e.ch,"threads")) return {ok:false,msg:"Thread linking is turned off in Settings › Channels"};
-  const o=collabObj(objKey);
-  convLink(objKey,{ch:e.ch,channel:e.target,text:e.text||e.body||e.title,author:e.author||"Solix EDG",by:me,url:collabThreadUrl(e.ch,e.target,e.at)});
-  _collab={..._collab,log:_collab.log.map(x=>x.id===entryId?{...x,attached:[...(x.attached||[]),o.label]}:x)}; _collabNotify();
-  return {ok:true,msg:`Thread attached to ${o.label}`};
-};
 
 // Announcements
 const ANN_TYPES = ["Information","Warning","Issue"];
@@ -5958,32 +5877,11 @@ const collabShare = (ch,objKey,{dest,to,note},me)=>{
   // Recorded on the object's Activity timeline.
   _conv={..._conv,shares:[{id:_convNext("sh"),obj:objKey,ch,target,by:me,note:note||"",at},...(_conv.shares||[])]}; _convNotify();
 };
-const _collabShareCmd = (ch,q)=>{
-  const s=q.trim(); if(!s) return {title:"Share", body:"Usage: /edg share <asset or term>", ephemeral:true, open:null};
-  if(!collabFeat(ch,"share")) return {title:"Sharing is off", body:"Settings › Channels › Collaboration", ephemeral:true, open:null};
-  const key=collabFindObj(s); if(!key) return {title:`Not found · ${s}`, body:"No asset or glossary term with that name", ephemeral:true};
-  return {...collabCard(collabObj(key)), ephemeral:false, open:"Open in EDG"};
-};
-
-// Help & Support
-const _collabHelp = (ch,q)=>{
-  if(!collabFeat(ch,"support")) return {title:"Help is off", body:"Settings › Channels › Collaboration", ephemeral:true, open:null};
-  const stop=["how","the","and","what","does","can","for","with","why","do","is","a","an","to","in","of","my","i"];
-  const words=q.toLowerCase().split(/\W+/).filter(w=>w.length>2&&!stop.includes(w));
-  const hit=(txt,w)=>new RegExp(`\\b${w.replace(/s$/,"")}`,"i").test(txt); // word start, so "set" ≠ "assets"
-  const hits=DOCS.flatMap(c=>c.items.map(d=>({d,c,s:words.reduce((n,w)=>n+(hit(d.title,w)?2:0)+(hit(`${d.desc} ${c.cat}`,w)?1:0),0)})))
-    .filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,3);
-  return {title:hits.length?`${hits.length} help article${hits.length===1?"":"s"}`:"No matching help articles",
-    lines:hits.map(x=>({t:x.d.title,sub:`${x.c.cat} · ${x.d.desc}`})), ephemeral:true, open:hits.length?"Open Help in EDG":null, ticketDraft:q.trim()};
-};
+// Help & Support tickets are raised and worked in EDG only.
 const ticketCreate = ({subject,priority="Med",category="Technical"},me,source="EDG")=>{
   const nums=_conv.tickets.map(t=>parseInt(String(t.id).replace(/\D/g,""),10)||0); const id=`TKT-${String(Math.max(0,...nums)+1).padStart(3,"0")}`; const at=Date.now();
   const tk={id,subject:String(subject).trim(),status:"Open",priority,category,requester:me,source,created:at,updated:at};
-  _conv={..._conv,tickets:[tk,..._conv.tickets]}; _convNotify();
-  ["slack","teams"].filter(ch=>collabFeat(ch,"support")&&_collab[ch].supportChannel).forEach(ch=>
-    _collabLog({ch,kind:"channel",target:_collab[ch].supportChannel,via:"Support",title:`${id} · ${tk.subject}`,
-      body:`${priority} priority · ${category} · raised by @${me}${source!=="EDG"?` in ${source}`:""}`,at,ticket:id,uniq:true}));
-  _collabNotify(); return tk;
+  _conv={..._conv,tickets:[tk,..._conv.tickets]}; _convNotify(); return tk;
 };
 const TICKET_STEPS = ["Open","In Progress","Resolved"];
 const ticketSetStatus = (id,status,by,via="EDG")=>{
@@ -5993,13 +5891,6 @@ const ticketSetStatus = (id,status,by,via="EDG")=>{
     body:`By @${by}${via!=="EDG"?` in ${via}`:""}`,to:[tk.requester],dmOnly:true});
   return {ok:true,msg:`${id} → ${status}`};
 };
-const _collabTicketCmd = (ch,text,me)=>{
-  if(!collabFeat(ch,"support")) return {title:"Tickets are off", body:"Settings › Channels › Collaboration", ephemeral:true, open:null};
-  if(!text.trim()) return {title:"Raise a ticket", body:"Usage: /edg ticket <describe the issue>", ephemeral:true, open:null};
-  const tk=ticketCreate({subject:text},me,COLLAB_APPS[ch].label);
-  return {title:`${tk.id} raised`, body:tk.subject, kv:[["Status",tk.status],["Priority",tk.priority]], ephemeral:true, open:"Open in Help & Support"};
-};
-
 // Incidents
 const collabIncidentPost = (inc,chs)=>{
   const o=collabObj("incident:"+inc.id); const out=[];
@@ -6007,22 +5898,18 @@ const collabIncidentPost = (inc,chs)=>{
     const chan=_convPost(ch,o,`Incident · ${inc.title}`,`${inc.severity} · ${inc.table}${inc.col?"."+inc.col:""}`,{inc:inc.id}); if(chan) out.push(chan); });
   if(out.length) _collabNotify(); return out;
 };
-const collabIncAct = (incId,act,me,isAdmin,via,note)=>{
-  const inc=_dqiState.find(x=>x.id===incId); if(!inc) return {ok:false,msg:"Incident not found"};
-  const tn=String(inc.table).split(".").pop();
-  if(!(isAdmin||inc.assignee===me||_collabResp(tn).includes(me))) return {ok:false,msg:"Only the assignee, owners and stewards can act on this incident"};
-  if(inc.status==="Resolved"||inc.status==="Dismissed") return {ok:false,msg:`Already ${inc.status.toLowerCase()}`};
-  const at="Just now"; const tag=via&&via!=="EDG"?` via ${via}`:"";
-  const step=(patch,action,extra)=>dqiSet(p=>p.map(i=>i.id===incId?{...i,...patch,timeline:[...(i.timeline||[]),{action,by:me,at,...(extra||{})}]}:i));
-  if(act==="ack"){ if(inc.status!=="Open") return {ok:false,msg:"Already acknowledged"}; step({status:"In Progress"},`Acknowledged${tag}`); }
-  else if(act==="assign"){ if(inc.assignee===me) return {ok:false,msg:"Already assigned to you"}; step({assignee:me,status:inc.status==="Open"?"In Progress":inc.status},`Assigned to ${me}${tag}`); }
-  else if(act==="resolve"){ const n=String(note||"").trim(); if(!n) return {ok:false,msg:"A resolution note is required"};
-    step({status:"Resolved",resolved:"just now",resolutionReason:n},`Resolved${tag}`,{note:n}); }
-  _collabNotify();
-  return {ok:true,msg:act==="ack"?"Incident acknowledged":act==="assign"?"Incident assigned to you":"Incident resolved"};
-};
 const incComment = (incId,text,me,via="EDG")=>{ const t=String(text||"").trim(); if(!t) return;
   dqiSet(p=>p.map(i=>i.id===incId?{...i,comments:[...(i.comments||[]),{text:t,by:me,at:"Just now",via}]}:i)); _collabNotify(); };
+
+// A reply typed in the Slack / Teams thread under an EDG post. With Reply sync on it is
+// added to the conversation or incident in EDG; with it off it stays in chat only.
+const collabThreadReply = (entryId,text,me)=>{
+  const t=String(text||"").trim(); const e=_collab.log.find(x=>x.id===entryId); if(!e||!t) return;
+  const via=COLLAB_APPS[e.ch].label;
+  if(collabFeat(e.ch,"replies")&&e.conv){ convReply(e.conv,t,me,via); return; }
+  if(collabFeat(e.ch,"replies")&&e.inc){ incComment(e.inc,t,me,via); return; }
+  _collab={..._collab,log:_collab.log.map(x=>x.id===entryId?{...x,local:[...(x.local||[]),{author:me,text:t,at:Date.now(),via:"chat"}]}:x)}; _collabNotify();
+};
 
 // One message, rendered the way each app shows it (Slack message / Teams card).
 const CollabChatBody =({isSlack,m,children})=>(
@@ -6064,6 +5951,7 @@ const ChatThread = ({isSlack,items,onSend,placeholder})=>{
         <div key={i} style={{fontSize:12,marginBottom:5,lineHeight:1.45}}>
           <span style={{fontWeight:700,color:T.text}}>{r.author}</span>
           {r.via==="EDG"&&<span style={{fontSize:9.5,fontWeight:700,marginLeft:5,padding:"0 4px",borderRadius:3,background:T.bgHover,color:T.textMuted}}>FROM EDG</span>}
+          {r.local&&<span style={{fontSize:9.5,fontWeight:700,marginLeft:5,padding:"0 4px",borderRadius:3,background:T.bgHover,color:T.textMuted}}>NOT SYNCED</span>}
           <span style={{color:T.textMuted,fontSize:10.5,marginLeft:5}}>{_agoAny(r.at)}</span>
           <div style={{color:T.textSub}}>{r.text}</div>
         </div>
@@ -6076,89 +5964,41 @@ const ChatThread = ({isSlack,items,onSend,placeholder})=>{
     </div>
   );
 };
-const ChatMsgPreview = ({ch,entry,onDecide,me,isAdmin,onToast})=>{
-  const isSlack = ch==="slack"; const app = COLLAB_APPS[ch];
+const ChatMsgPreview = ({ch,entry,me})=>{
+  const isSlack = ch==="slack";
   const conv = useConv(); const [incs] = useDQIncidents();
-  const [attachOpen,setAttachOpen] = useState(false); const [attachQ,setAttachQ] = useState("");
-  const [resolveOpen,setResolveOpen] = useState(false); const [resolveNote,setResolveNote] = useState("");
-  const toast = (r)=>{ if(r&&onToast) onToast(r.msg,r.ok?"success":"info"); };
   const who = me||"you";
   const d = entry.decided; const ok = d&&d.verdict==="approved";
-  const chatBtn = (label,primary,onClick)=>(
-    <button key={label} onClick={onClick} style={{fontSize:11.5,fontWeight:600,padding:"4px 11px",borderRadius:isSlack?5:4,border:`1px solid ${primary?T.accent:T.border}`,color:primary?"#fff":T.text,background:primary?T.accent:T.bgSurface,cursor:"pointer"}}>{label}</button>
-  );
   const openBtn = (label)=><span style={{display:"inline-block",fontSize:11.5,fontWeight:600,padding:"4px 11px",borderRadius:isSlack?5:4,border:`1px solid ${T.border}`,color:T.text,background:T.bgSurface}}>{label||"Open in EDG"}</span>;
+  const local = (entry.local||[]).map(r=>({...r,local:true}));
   if(entry.kind==="user"){
     const initials=String(entry.author||"?").split(".").map(x=>x[0]||"").join("").toUpperCase().slice(0,2);
     return (
-      <div style={{padding:"10px 12px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:9,display:"flex",flexDirection:"column",gap:10}}>
-        <div style={{display:"flex",gap:10}}>
-          <div style={{width:30,height:30,borderRadius:isSlack?7:"50%",background:T.bgHover,color:T.textSub,fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{initials}</div>
-          <div style={{flex:1,minWidth:0}}>
-            <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:3}}>
-              <span style={{fontSize:12.5,fontWeight:700,color:T.text}}>{entry.author}</span>
-              <span style={{fontSize:10.5,color:T.textMuted}}>{_agoShort(entry.at)}</span>
-            </div>
-            <div style={{fontSize:12.5,color:T.text,wordBreak:"break-word"}}>{entry.text}</div>
-            {(entry.attached||[]).length>0&&<div style={{fontSize:11,color:T.textMuted,marginTop:4}}>Attached to {entry.attached.join(", ")} in EDG</div>}
+      <div style={{padding:"10px 12px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:9,display:"flex",gap:10}}>
+        <div style={{width:30,height:30,borderRadius:isSlack?7:"50%",background:T.bgHover,color:T.textSub,fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{initials}</div>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:3}}>
+            <span style={{fontSize:12.5,fontWeight:700,color:T.text}}>{entry.author}</span>
+            <span style={{fontSize:10.5,color:T.textMuted}}>{_agoShort(entry.at)}</span>
           </div>
-          {collabFeat(ch,"threads")&&!entry.reply&&<button onClick={()=>setAttachOpen(o=>!o)} title="More actions" style={{alignSelf:"flex-start",fontSize:13,lineHeight:1,padding:"2px 7px",borderRadius:5,border:`1px solid ${T.border}`,background:T.bgSurface,color:T.textMuted,cursor:"pointer"}}>⋯</button>}
+          <div style={{fontSize:12.5,color:T.text,wordBreak:"break-word"}}>{entry.text}</div>
+          <div style={{fontSize:11,color:T.textMuted,marginTop:4}}>Not synced · outside an EDG thread</div>
         </div>
-        {attachOpen&&<div style={{marginLeft:40,display:"flex",gap:6,alignItems:"center"}}>
-          <span style={{fontSize:11.5,fontWeight:600,color:T.textSub,whiteSpace:"nowrap"}}>Attach to asset</span>
-          <input list={`collab-obj-${entry.id}`} value={attachQ} onChange={e=>setAttachQ(e.target.value)} placeholder="Asset or glossary term"
-            style={{flex:1,padding:"5px 9px",fontSize:11.5,background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:5,color:T.text,outline:"none"}}/>
-          <datalist id={`collab-obj-${entry.id}`}>
-            {(typeof ASSETS!=="undefined"?ASSETS:[]).slice(0,200).map(a=><option key={"a"+a.id} value={a.name}/>)}
-            {(typeof _gtState!=="undefined"?_gtState:[]).map(t=><option key={"t"+t.id} value={t.term}/>)}
-          </datalist>
-          {chatBtn("Attach",true,()=>{ const k=collabFindObj(attachQ); if(!k){ toast({ok:false,msg:"No asset or term with that name"}); return; } toast(collabAttach(entry.id,k,who)); setAttachOpen(false); setAttachQ(""); })}
-        </div>}
-        {entry.reply&&<div style={{marginLeft:40,paddingLeft:10,borderLeft:`2px solid ${T.border}`}}>
-          <CollabChatBot isSlack={isSlack} at={entry.at} ephemeral={entry.reply.ephemeral}>
-            <CollabChatBody isSlack={isSlack} m={entry.reply}>
-              <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-                {entry.reply.ticketDraft&&!entry.reply.raised&&chatBtn("Raise ticket",!entry.reply.lines||!entry.reply.lines.length,()=>{
-                  const tk=ticketCreate({subject:entry.reply.ticketDraft},entry.author,app.label);
-                  _collab={..._collab,log:_collab.log.map(x=>x.id===entry.id?{...x,reply:{...x.reply,raised:tk.id}}:x)}; _collabNotify();
-                  toast({ok:true,msg:`${tk.id} raised`}); })}
-                {entry.reply.raised&&<span style={{fontSize:11.5,fontWeight:600,color:"#16a34a",alignSelf:"center"}}>{entry.reply.raised} raised</span>}
-                {entry.reply.title&&entry.reply.open!==null&&!/^Not found/.test(entry.reply.title)&&openBtn(entry.reply.open)}
-              </div>
-            </CollabChatBody>
-          </CollabChatBot>
-        </div>}
       </div>
     );
   }
   const th = entry.conv ? conv.threads.find(x=>x.id===entry.conv) : null;
   const inc = entry.inc ? incs.find(x=>x.id===entry.inc) : null;
-  const tk = entry.ticket ? conv.tickets.find(x=>x.id===entry.ticket) : null;
-  const incAct = (act,note)=>{ const r=collabIncAct(inc.id,act,who,isAdmin,app.label,note); toast(r); if(r.ok&&act==="resolve"){ setResolveOpen(false); setResolveNote(""); } };
-  if(th||inc||tk) return (
+  if(th||inc) return (
     <div style={{padding:"10px 12px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:9}}>
       <CollabChatBot isSlack={isSlack} at={entry.at}>
-        <CollabChatBody isSlack={isSlack} m={{title:entry.title,body:entry.body,kv:inc?[["Status",inc.status],["Assignee",inc.assignee||"Unassigned"]]:tk?[["Status",tk.status],["Requester","@"+tk.requester]]:null}}>
-          {inc&&inc.status!=="Resolved"&&inc.status!=="Dismissed"&&<div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-            {inc.status==="Open"&&chatBtn("Acknowledge",true,()=>incAct("ack"))}
-            {inc.assignee!==who&&chatBtn("Assign to me",false,()=>incAct("assign"))}
-            {chatBtn("Resolve",false,()=>setResolveOpen(o=>!o))}
+        <CollabChatBody isSlack={isSlack} m={{title:entry.title,body:entry.body,kv:inc?[["Status",inc.status],["Assignee",inc.assignee||"Unassigned"]]:null}}>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+            {th&&th.resolved&&<span style={{fontSize:11.5,fontWeight:600,color:"#16a34a",alignSelf:"center"}}>Resolved in EDG</span>}
             {openBtn()}
-          </div>}
-          {inc&&resolveOpen&&<div style={{display:"flex",gap:6,marginTop:8}}>
-            <input value={resolveNote} onChange={e=>setResolveNote(e.target.value)} placeholder="Resolution note"
-              style={{flex:1,padding:"5px 9px",fontSize:11.5,background:T.bgSurface,border:`1px solid ${T.border}`,borderRadius:5,color:T.text,outline:"none"}}/>
-            {chatBtn("Resolve",true,()=>incAct("resolve",resolveNote))}
-          </div>}
-          {inc&&(inc.status==="Resolved"||inc.status==="Dismissed")&&<div style={{fontSize:12,fontWeight:600,color:inc.status==="Resolved"?"#16a34a":T.textMuted}}>{inc.status}{inc.resolutionReason?` · ${inc.resolutionReason}`:""}</div>}
-          {inc&&<ChatThread isSlack={isSlack} items={(inc.comments||[]).map(c=>({author:c.by,text:c.text,at:c.at,via:c.via||"EDG"}))} onSend={t=>incComment(inc.id,t,who,app.label)}/>}
-          {tk&&tk.status!=="Resolved"&&<div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-            {tk.status==="Open"&&chatBtn("Start",true,()=>toast(ticketSetStatus(tk.id,"In Progress",who,app.label)))}
-            {chatBtn("Resolve",tk.status!=="Open",()=>toast(ticketSetStatus(tk.id,"Resolved",who,app.label)))}
-          </div>}
-          {tk&&tk.status==="Resolved"&&<div style={{fontSize:12,fontWeight:600,color:"#16a34a"}}>Resolved{tk.updatedBy?` by @${tk.updatedBy}`:""}</div>}
-          {th&&<><div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{th.resolved&&<span style={{fontSize:11.5,fontWeight:600,color:"#16a34a",alignSelf:"center"}}>Resolved in EDG</span>}{openBtn()}</div>
-            <ChatThread isSlack={isSlack} items={th.replies} onSend={t=>convReply(th.id,t,who,app.label)}/></>}
+          </div>
+          <ChatThread isSlack={isSlack} items={[...(th?th.replies:(inc.comments||[]).map(c=>({author:c.by,text:c.text,at:c.at,via:c.via||"EDG"}))),...local]}
+            onSend={t=>collabThreadReply(entry.id,t,who)}/>
         </CollabChatBody>
       </CollabChatBot>
     </div>
@@ -6169,13 +6009,9 @@ const ChatMsgPreview = ({ch,entry,onDecide,me,isAdmin,onToast})=>{
         <CollabChatBody isSlack={isSlack} m={{title:entry.title,body:entry.body,kv:entry.kv}}>
           {d&&<div style={{display:"flex",alignItems:"center",gap:6,fontSize:12,fontWeight:600,color:ok?"#16a34a":T.rose,marginBottom:8}}>
             {ok?<svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/></svg>:Ic.x(10)}
-            {ok?"Approved":d.verdict==="rejected"?"Rejected":d.verdict==="withdrawn"?"Withdrawn":"Closed"} by @{d.by} · {d.via==="EDG"?"in EDG":`via ${d.via}`}
+            {ok?"Approved":d.verdict==="rejected"?"Rejected":d.verdict==="withdrawn"?"Withdrawn":"Closed"} by @{d.by} in EDG
           </div>}
-          {entry.denied&&!d&&<div style={{fontSize:11.5,color:T.textMuted,marginBottom:8}}>Only the approver, owners and stewards can decide this.</div>}
-          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-            {entry.req&&!d&&onDecide&&[chatBtn(entry.req.approve,true,()=>onDecide(entry,"approved")),chatBtn("Reject",false,()=>onDecide(entry,"rejected"))]}
-            {openBtn()}
-          </div>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{openBtn()}</div>
         </CollabChatBody>
       </CollabChatBot>
     </div>
@@ -6217,23 +6053,6 @@ const CollabDrawerShell = ({title,sub,onClose,footer,children,width=480})=>(
 );
 const _collabBtn = (primary,disabled)=>({padding:"8px 16px",borderRadius:8,fontSize:12,fontWeight:700,cursor:disabled?"default":"pointer",opacity:disabled?.6:1,
   background:primary?T.accent:"transparent",border:primary?"none":`1px solid ${T.border}`,color:primary?"#fff":T.textSub});
-// Atlan model: a person links their own Slack / Teams account before sharing or attaching threads.
-const CollabAccountGate = ({ch,me,children})=>{
-  useCollab();
-  if(collabAcct(ch,me)) return children;
-  const app=COLLAB_APPS[ch];
-  return (
-    <div style={{display:"flex",alignItems:"center",gap:12,padding:"12px 14px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:9}}>
-      <div style={{width:30,height:30,borderRadius:8,background:T.bgSurface,border:`1px solid ${T.border}`,display:"flex",alignItems:"center",justifyContent:"center",color:T.textSub,flexShrink:0}}><CollabAppIcon ch={ch} size={15}/></div>
-      <div style={{flex:1,minWidth:0}}>
-        <div style={{fontSize:12.5,fontWeight:600,color:T.text}}>Your {app.label} account</div>
-        <div style={{fontSize:11,color:T.textMuted}}>Not linked · {app.org}</div>
-      </div>
-      <button onClick={()=>collabAcctSet(ch,me,true)} style={_collabBtn(true)}>Link account</button>
-    </div>
-  );
-};
-
 const CollabShareDrawer = ({objKey,onClose,onToast})=>{
   const co = useCollab(); const {roleCfg} = useRole(); const me = collabMeOf(roleCfg);
   const o = collabObj(objKey);
@@ -6246,14 +6065,13 @@ const CollabShareDrawer = ({objKey,onClose,onToast})=>{
   const target = to || (dest==="channel" ? (app?(collabRoute(ch,o.menu,o.domain).chan||app.channels[0]):"") : (members[0]?.email.split("@")[0]||""));
   const [note,setNote] = useState("");
   const card = collabCard(o);
-  const linked = ch && collabAcct(ch,me);
   const copy = ()=>{ try{ navigator.clipboard.writeText(o.link); }catch(e){} onToast&&onToast("Link copied","success"); };
   const share = ()=>{ collabShare(ch,objKey,{dest,to:target,note:note.trim()},me); onToast&&onToast(`Shared to ${dest==="person"?"@"+target:target} in ${app.label}`,"success"); onClose(); };
   return (
     <CollabDrawerShell title="Share" sub={`${o.typeLabel} · ${o.label}`} onClose={onClose}
       footer={<><button onClick={copy} style={{..._collabBtn(false),marginRight:"auto"}}>Copy link</button>
         <button onClick={onClose} style={_collabBtn(false)}>Cancel</button>
-        <button onClick={share} disabled={!ch||!linked||!target} style={_collabBtn(true,!ch||!linked||!target)}>Share</button></>}>
+        <button onClick={share} disabled={!ch||!target} style={_collabBtn(true,!ch||!target)}>Share</button></>}>
       {apps.length===0 ? (
         <div style={{fontSize:12.5,color:T.textMuted,padding:"12px 14px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:9}}>Slack and Microsoft Teams not connected · Settings › Channels</div>
       ) : (<>
@@ -6263,7 +6081,6 @@ const CollabShareDrawer = ({objKey,onClose,onToast})=>{
             {apps.map(a=><option key={a} value={a}>{COLLAB_APPS[a].label}</option>)}
           </select>
         </div>
-        <CollabAccountGate ch={ch} me={me}>
           <div style={{display:"grid",gridTemplateColumns:"140px 1fr",gap:10}}>
             <div>
               <label style={_collabLbl}>Send to</label>
@@ -6294,7 +6111,6 @@ const CollabShareDrawer = ({objKey,onClose,onToast})=>{
               </CollabChatBot>
             </div>
           </div>
-        </CollabAccountGate>
       </>)}
     </CollabDrawerShell>
   );
@@ -6378,9 +6194,8 @@ const CollabHeaderActions = ({objKey,onToast,extraItems})=>{
   </>);
 };
 
-// Activity tab: one timeline per object — conversations (posted to Slack / Teams, replies
-// synced back), Slack / Teams threads (a thread link pasted into a message unfurls into a
-// card; threads attached from chat appear too), announcements and shares. Newest first,
+// Activity tab: one timeline per object — conversations (posted to Slack / Teams, thread
+// replies synced back), announcements and shares. Newest first,
 // grouped by day.
 const _tlDay = (at)=>{ const d=new Date(at), n=new Date(); const sod=(x)=>new Date(x.getFullYear(),x.getMonth(),x.getDate()).getTime();
   const diff=Math.round((sod(n)-sod(d))/86400000); return diff===0?"Today":diff===1?"Yesterday":d.toLocaleDateString("en-US",{month:"short",day:"numeric",year:d.getFullYear()===n.getFullYear()?undefined:"numeric"}); };
@@ -6388,20 +6203,6 @@ const TL_ICON = {
   ann:(s=13)=><svg width={s} height={s} viewBox="0 0 16 16" fill="none"><path d="M2.5 6.5v3h2l5 3v-9l-5 3h-2z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round"/><path d="M11.5 6a2.5 2.5 0 010 4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/></svg>,
   share:(s=13)=><svg width={s} height={s} viewBox="0 0 16 16" fill="none"><circle cx="12" cy="3.5" r="2" stroke="currentColor" strokeWidth="1.3"/><circle cx="4" cy="8" r="2" stroke="currentColor" strokeWidth="1.3"/><circle cx="12" cy="12.5" r="2" stroke="currentColor" strokeWidth="1.3"/><path d="M5.8 7l4.4-2.5M5.8 9l4.4 2.5" stroke="currentColor" strokeWidth="1.3"/></svg>,
 };
-const CollabThreadCard = ({r,action})=>(
-  <div style={{display:"flex",gap:10,marginTop:8,padding:"9px 12px",border:`1px solid ${T.border}`,borderLeft:`3px solid ${T.borderLight}`,borderRadius:8,background:T.bgElevated,maxWidth:600}}>
-    <span style={{color:T.textSub,marginTop:2,flexShrink:0}}><CollabAppIcon ch={r.ch} size={14}/></span>
-    <div style={{minWidth:0,flex:1}}>
-      <div style={{fontSize:12,fontWeight:700,color:T.text}}>{r.channel} <span style={{fontWeight:500,color:T.textMuted}}>· {COLLAB_APPS[r.ch].label}{r.replies?` · ${r.replies} replies`:""}</span></div>
-      {r.text&&<div style={{fontSize:12,color:T.textSub,lineHeight:1.5,marginTop:2}}>{r.author&&r.author!=="—"&&<span style={{color:T.text,fontWeight:600}}>{r.author}: </span>}{r.text}</div>}
-      <div style={{display:"flex",gap:14,marginTop:5}}>
-        {r.url&&<a href={r.url} target="_blank" rel="noreferrer" style={{fontSize:11.5,fontWeight:600,color:T.textSub,textDecoration:"none"}}>Open in {r.ch==="slack"?"Slack":"Teams"} ↗</a>}
-        {action}
-      </div>
-    </div>
-  </div>
-);
-
 const ConversationsPanel = ({objKey,onToast})=>{
   const conv = useConv(); const co = useCollab(); const {role,roleCfg} = useRole(); const me = collabMeOf(roleCfg);
   const isAdmin = role==="Admin"||role==="admin";
@@ -6415,15 +6216,13 @@ const ConversationsPanel = ({objKey,onToast})=>{
   const [filter,setFilter] = useState("all");
   const all = [
     ...conv.threads.filter(t=>t.obj===objKey).map(t=>({kind:"conv",at:t.at,t})),
-    ...(conv.links||[]).filter(l=>l.obj===objKey).map(l=>({kind:"link",at:l.at,l})),
     ...(conv.announcements||[]).filter(a=>a.obj===objKey).map(a=>({kind:"ann",at:a.at,a})),
     ...(conv.shares||[]).filter(s=>s.obj===objKey).map(s=>({kind:"share",at:s.at,s})),
   ];
-  const FILTERS = [["all","All",all.length],["conv","Conversations",all.filter(x=>x.kind==="conv"||x.kind==="link").length],
+  const FILTERS = [["all","All",all.length],["conv","Conversations",all.filter(x=>x.kind==="conv").length],
     ["ann","Announcements",all.filter(x=>x.kind==="ann").length],["share","Shares",all.filter(x=>x.kind==="share").length]];
-  const items = all.filter(x=>filter==="all"||(filter==="conv"&&(x.kind==="conv"||x.kind==="link"))||x.kind===filter).sort((a,b)=>b.at-a.at);
+  const items = all.filter(x=>filter==="all"||x.kind===filter).sort((a,b)=>b.at-a.at);
   const groups = []; items.forEach(x=>{ const d=_tlDay(x.at); const g=groups[groups.length-1]; if(g&&g.day===d) g.items.push(x); else groups.push({day:d,items:[x]}); });
-  const draftRefs = _convThreadRefs(text);
   const start = ()=>{ const r=convStart(objKey,text,me,apps.filter(a=>willPost(a)&&collabRoute(a,o.menu,o.domain).chan)); if(!r) return; setText("");
     onToast&&onToast(r.posted.length?`Posted to ${r.posted.map(p=>p.target).join(", ")}`:"Posted","success"); };
   const sendReply = (id)=>{ if(!replyText.trim()) return; convReply(id,replyText,me); setReplyText(""); };
@@ -6440,10 +6239,9 @@ const ConversationsPanel = ({objKey,onToast})=>{
     <div style={{maxWidth:860,display:"flex",flexDirection:"column",gap:18}}>
       {/* Composer */}
       <div style={{border:`1px solid ${T.border}`,borderRadius:10,background:T.bgSurface,padding:14}}>
-        <textarea value={text} onChange={e=>setText(e.target.value)} rows={3} placeholder="Write a message · @name to mention · paste a Slack or Teams thread link"
+        <textarea value={text} onChange={e=>setText(e.target.value)} rows={3} placeholder="Write a message · @name to mention"
           onKeyDown={e=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))start();}}
           style={{..._collabIn,resize:"vertical",background:T.bgElevated}}/>
-        {draftRefs.map((r,i)=><CollabThreadCard key={i} r={r}/>)}
         <div style={{display:"flex",alignItems:"center",gap:12,marginTop:10,flexWrap:"wrap"}}>
           {apps.map(a=>{ const chan=collabRoute(a,o.menu,o.domain).chan; return (
             <label key={a} style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:12,color:chan?T.textSub:T.textMuted,cursor:chan?"pointer":"default"}}>
@@ -6473,7 +6271,7 @@ const ConversationsPanel = ({objKey,onToast})=>{
           <div style={{position:"relative",paddingLeft:44}}>
             <div style={{position:"absolute",left:14,top:4,bottom:4,width:2,background:T.border,borderRadius:1}}/>
             {g.items.map((x,i)=>(
-              <div key={x.kind+(x.t?.id||x.l?.id||x.a?.id||x.s?.id)} style={{position:"relative",paddingBottom:i<g.items.length-1?20:4,minHeight:34}}>
+              <div key={x.kind+(x.t?.id||x.a?.id||x.s?.id)} style={{position:"relative",paddingBottom:i<g.items.length-1?20:4,minHeight:34}}>
 
                 {x.kind==="conv"&&(()=>{ const th=x.t; return (<>
                   {node(initials(th.author))}
@@ -6484,7 +6282,6 @@ const ConversationsPanel = ({objKey,onToast})=>{
                   </div>
                   <div style={{...card,opacity:th.resolved?.8:1}}>
                     <div style={{fontSize:12.5,color:T.text,lineHeight:1.55,wordBreak:"break-word"}}><CollabText text={th.text}/></div>
-                    {(th.refs||[]).map((r,j)=><CollabThreadCard key={j} r={r}/>)}
                     {th.replies.length>0&&<div style={{marginTop:10,paddingLeft:12,borderLeft:`2px solid ${T.border}`,display:"flex",flexDirection:"column",gap:9}}>
                       {th.replies.map(r=>(
                         <div key={r.id}>
@@ -6493,7 +6290,6 @@ const ConversationsPanel = ({objKey,onToast})=>{
                             {r.via!=="EDG"&&<CollabChip ch={r.via==="Slack"?"slack":"teams"}>via {r.via}</CollabChip>}
                           </div>
                           <div style={{fontSize:12,color:T.textSub,lineHeight:1.5,wordBreak:"break-word"}}><CollabText text={r.text}/></div>
-                          {(r.refs||[]).map((rf,j)=><CollabThreadCard key={j} r={rf}/>)}
                         </div>
                       ))}
                     </div>}
@@ -6512,14 +6308,6 @@ const ConversationsPanel = ({objKey,onToast})=>{
                       ))}
                     </div>
                   </div>
-                </>); })()}
-
-                {x.kind==="link"&&(()=>{ const l=x.l; return (<>
-                  {node(<CollabAppIcon ch={l.ch} size={13}/>)}
-                  <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap",minHeight:30}}>
-                    {who(l.by)}<span style={{fontSize:12,color:T.textMuted}}>attached a thread from {COLLAB_APPS[l.ch].label}</span>{when(l.at)}
-                  </div>
-                  <CollabThreadCard r={l} action={canManage(l.by)&&<button onClick={()=>convUnlink(l.id)} style={act}>Detach</button>}/>
                 </>); })()}
 
                 {x.kind==="ann"&&(()=>{ const a=x.a; const c=ANN_COLOR(a.type); return (<>
@@ -6603,9 +6391,8 @@ const CollabChannelDrawer = ({ch,icon,color,bg,border,onClose,onToast})=>{
   const st = useCollab(); const c = st[ch]; const app = COLLAB_APPS[ch];
   const {role:cdRole, roleCfg:cdRoleCfg} = useRole();
   const cdMe = ((cdRoleCfg&&cdRoleCfg.email)||"you@jnj").split("@")[0];
-  const onDecide = (entry,verdict)=>{ const r=collabDecide(entry.id,verdict,cdMe,cdRole==="Admin"||cdRole==="admin"); if(r) onToast(r.msg,r.ok?"success":"info"); };
   const [draft,setDraft] = useState("");
-  const sendDraft = ()=>{ if(!draft.trim()) return; collabPost(ch,draft,cdMe,cdRole); setDraft(""); };
+  const sendDraft = ()=>{ if(!draft.trim()) return; collabPost(ch,draft,cdMe); setDraft(""); };
   const [tab,setTab] = useState("workspace");
   const [connecting,setConnecting] = useState(false);
   const sel = {width:"100%",padding:"8px 10px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8,color:T.text,fontSize:12,outline:"none",boxSizing:"border-box"};
@@ -6636,7 +6423,7 @@ const CollabChannelDrawer = ({ch,icon,color,bg,border,onClose,onToast})=>{
             <div>
               <div style={lbl}>Permissions requested</div>
               <div style={{display:"flex",flexDirection:"column",gap:6}}>
-                {["Post messages to channels","Send direct messages","Read channel list","Look up users by email"].map(p=>(
+                {["Post messages to channels","Send direct messages","Read channel list","Look up users by email","Read replies in threads it posted"].map(p=>(
                   <div key={p} style={{display:"flex",alignItems:"center",gap:8,fontSize:12,color:T.textSub,padding:"8px 12px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8}}>
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke={T.textMuted} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>{p}
                   </div>
@@ -6695,13 +6482,6 @@ const CollabChannelDrawer = ({ch,icon,color,bg,border,onClose,onToast})=>{
                   );})}
                 </div>
               </div>
-              {(c.features||{}).support!==false&&<div>
-                <label style={lbl}>Support channel</label>
-                <select value={c.supportChannel||""} onChange={e=>collabSet(ch,{supportChannel:e.target.value})} style={sel}>
-                  <option value="">None</option>
-                  {app.channels.map(x=><option key={x} value={x}>{x}</option>)}
-                </select>
-              </div>}
               <div style={{display:"flex",gap:8}}>
                 <button onClick={()=>{collabTest(ch);setTab("activity");onToast("Test message sent","success");}} style={{flex:1,padding:"9px",borderRadius:8,background:"transparent",border:`1.5px solid ${T.accent}`,color:T.accent,fontSize:12,fontWeight:700,cursor:"pointer"}}>Send Test Message</button>
                 <button onClick={()=>{collabSet(ch,_collabInit());onToast(`${app.label} disconnected`,"success");}} style={{padding:"9px 16px",borderRadius:8,background:"transparent",border:`1px solid ${T.border}`,color:T.textSub,fontSize:12,cursor:"pointer"}}>Disconnect</button>
@@ -6744,7 +6524,6 @@ const CollabChannelDrawer = ({ch,icon,color,bg,border,onClose,onToast})=>{
                     <div style={{fontSize:12.5,fontWeight:600,color:T.text}}>{m.name}</div>
                     <div style={{fontSize:11,color:T.textMuted}}>{m.email}</div>
                   </div>
-                  {ok&&<span style={{fontSize:10.5,fontWeight:600,padding:"2px 8px",borderRadius:99,border:`1px solid ${T.border}`,color:collabAcct(ch,m.email.split("@")[0])?T.text:T.textMuted}}>{collabAcct(ch,m.email.split("@")[0])?"Account linked":"Account not linked"}</span>}
                   <span style={{fontSize:10.5,fontWeight:600,padding:"2px 8px",borderRadius:99,border:`1px solid ${T.border}`,color:ok?"#16a34a":T.textMuted}}>{ok?"Matched":`Not in ${app.orgLabel.toLowerCase()}`}</span>
                 </div>
               );})}
@@ -6757,19 +6536,14 @@ const CollabChannelDrawer = ({ch,icon,color,bg,border,onClose,onToast})=>{
                     style={{flex:1,padding:"8px 11px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8,color:T.text,fontSize:12.5,outline:"none"}}/>
                   <button onClick={sendDraft} disabled={!draft.trim()} style={{padding:"8px 14px",borderRadius:8,background:T.accent,border:"none",color:"#fff",fontSize:12,fontWeight:700,cursor:draft.trim()?"pointer":"default",opacity:draft.trim()?1:.6}}>Send</button>
                 </div>
-                <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-                  {[["/edg search customer","/edg search customer"],["@EDG who owns orders?","@EDG who owns orders?"],["Asset link",collabLink("catalog","orders")],["/edg share orders","/edg share orders"],["/edg help lineage","/edg help how do I set up lineage"],["/edg ticket","/edg ticket Lineage graph is empty for ORDERS"],["/edg","/edg"]].map(([l,v])=>(
-                    <button key={l} onClick={()=>setDraft(v)} style={{fontSize:11,padding:"3px 9px",borderRadius:99,border:`1px solid ${T.border}`,background:T.bgSurface,color:T.textSub,cursor:"pointer"}}>{l}</button>
-                  ))}
-                </div>
               </div>
               {log.length===0&&<div style={{fontSize:12,color:T.textMuted,padding:"12px 0"}}>No messages yet</div>}
               {log.map(e=>(
                 <div key={e.id}>
                   <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:6,fontSize:11,color:T.textMuted}}>
-                    <span style={{fontWeight:700,color:T.textSub}}>{e.target}</span><span>·</span><span>{e.kind==="user"?"Conversation":e.via}</span>
+                    <span style={{fontWeight:700,color:T.textSub}}>{e.target}</span><span>·</span><span>{e.kind==="user"?"Channel message":e.via}</span>
                   </div>
-                  <ChatMsgPreview ch={ch} entry={e} onDecide={onDecide} me={cdMe} isAdmin={cdRole==="Admin"||cdRole==="admin"} onToast={onToast}/>
+                  <ChatMsgPreview ch={ch} entry={e} me={cdMe}/>
                 </div>
               ))}
             </div>}
@@ -6801,26 +6575,8 @@ const NotifPrefsSettings = ()=>{
     </div>); };
   const cell = {width:56,display:"flex",justifyContent:"center",flexShrink:0};
   const chStatus = (ch)=>co[ch].connected?`Connected · ${co[ch].org}`:"Not connected";
-  const {roleCfg:npRoleCfg} = useRole(); const npMe = collabMeOf(npRoleCfg);
-  const acctApps = ["slack","teams"].filter(ch=>co[ch].connected);
   return (
     <div style={{display:"flex",flexDirection:"column",gap:22}}>
-      {/* Your Slack / Teams accounts — each person links their own (needed to share and attach threads) */}
-      {acctApps.length>0&&<div>
-        <div style={{fontSize:12,fontWeight:600,color:T.textSub,marginBottom:10}}>Your accounts</div>
-        <div style={{display:"flex",flexDirection:"column",gap:8}}>
-          {acctApps.map(ch=>{ const on=collabAcct(ch,npMe); return (
-            <div key={ch} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 14px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:9}}>
-              <div style={{width:28,height:28,borderRadius:7,background:T.bgSurface,border:`1px solid ${T.border}`,display:"flex",alignItems:"center",justifyContent:"center",color:T.textSub}}><CollabAppIcon ch={ch} size={14}/></div>
-              <div style={{flex:1,minWidth:0}}>
-                <div style={{fontSize:12.5,fontWeight:600,color:T.text}}>{COLLAB_APPS[ch].label}</div>
-                <div style={{fontSize:11,color:T.textMuted}}>{on?`Linked as @${npMe} · ${co[ch].org}`:`Not linked · ${co[ch].org}`}</div>
-              </div>
-              <button onClick={()=>collabAcctSet(ch,npMe,!on)} style={{padding:"6px 14px",borderRadius:8,fontSize:12,fontWeight:600,cursor:"pointer",background:on?"transparent":T.accent,border:on?`1px solid ${T.border}`:"none",color:on?T.textSub:"#fff"}}>{on?"Unlink":"Link account"}</button>
-            </div>
-          );})}
-        </div>
-      </div>}
       {/* Alerts — menu groups (collapsed) with a master toggle per delivery column; expand to tune individual events */}
       <div>
         <div style={{fontSize:12,fontWeight:600,color:T.textSub,marginBottom:4}}>Alerts</div>
@@ -7288,10 +7044,8 @@ const DocBot = ({open:extOpen, setOpen:extSetOpen}) => {
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
   const [expandedCat, setExpandedCat] = useState("Getting Started");
-  // Tickets live in the shared collaboration store, so /edg ticket in Slack or Teams lands here too.
   const conv = useConv(); const co = useCollab(); const {roleCfg:dbRoleCfg} = useRole(); const dbMe = collabMeOf(dbRoleCfg);
   const tickets = conv.tickets.map(t=>({...t, created:_agoAny(t.created), updated:_agoAny(t.updated)}));
-  const helpApps = ["slack","teams"].filter(ch=>co[ch].connected&&(co[ch].features||{}).support!==false);
   const [showNewTicket,  setShowNewTicket]  = useState(false);
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [newTicket,      setNewTicket]      = useState({subject:"",priority:"Med",category:"Technical"});
@@ -7428,7 +7182,6 @@ const DocBot = ({open:extOpen, setOpen:extSetOpen}) => {
                 {/* Header + new ticket toggle */}
                 <div style={{padding:"10px 16px 6px",display:"flex",alignItems:"center",justifyContent:"space-between",flexShrink:0}}>
                   <span style={{fontSize:12,fontWeight:600,color:T.text}}>Tickets</span>
-                  {helpApps.length>0&&<span style={{display:"inline-flex",alignItems:"center",gap:5,fontSize:10.5,color:T.textMuted,marginLeft:8,marginRight:"auto"}}>{helpApps.map(a=><CollabAppIcon key={a} ch={a} size={10}/>)} /edg ticket</span>}
                   <button onClick={()=>setShowNewTicket(v=>!v)} style={{display:"flex",alignItems:"center",gap:5,padding:"5px 12px",borderRadius:7,background:showNewTicket?T.bgHover:T.accentDim,border:`1px solid ${showNewTicket?T.border:T.accent+"44"}`,color:showNewTicket?T.textSub:T.accent,fontSize:11.5,fontWeight:600,cursor:"pointer",transition:"all .12s"}}>
                     <svg width="10" height="10" viewBox="0 0 10 10" fill="none" style={{transform:showNewTicket?"rotate(45deg)":"none",transition:"transform .15s"}}><path d="M5 1v8M1 5h8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>
                     {showNewTicket?"Cancel":"New Ticket"}
@@ -61705,17 +61458,6 @@ const _collabSync = ()=>{
 const _collabSyncSoon = ()=>setTimeout(_collabSync,0);
 _collabReqList().forEach(({src,r})=>_collabSeenReqs.add(src+":"+r.id)); // existing requests are not re-sent
 [_srSubs,_drSubs,_erSubs,_rrSubs].forEach(s=>s.add(_collabSyncSoon));
-
-// A button pressed in Slack / Teams. `me` is the EDG user matched to the chat user.
-const collabDecide = (entryId,verdict,me,isAdmin)=>{
-  const e=_collab.log.find(x=>x.id===entryId); if(!e||!e.req) return null;
-  const r=REQ_SOURCES[e.req.src].find(e.req.id);
-  if(!r||r.status!=="pending"){ _collabSync(); return {ok:false,msg:"Already decided"}; }
-  if(!canDecideRequest(e.req.src,r,me,isAdmin)){ _collab={..._collab,log:_collab.log.map(x=>x.id===entryId?{...x,denied:true}:x)}; _collabNotify(); return {ok:false,msg:"Only the approver, owners and stewards can decide"}; }
-  const msg=decideRequest(e.req.src,r,verdict,me,COLLAB_APPS[e.ch].label);
-  _collabSync();
-  return {ok:true,msg};
-};
 
 // ── Custom Properties (two-layer) ──
 // Layer 1: DEFINITIONS — an admin adds a typed field to an object TYPE (Asset/Tag/Domain) once,
