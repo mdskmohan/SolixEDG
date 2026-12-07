@@ -5791,7 +5791,7 @@ const collabFindObj = (q)=>{
   const t=(typeof _gtState!=="undefined"?_gtState:[]).find(x=>(x.term||"").toLowerCase()===s||(x.abbr||"").toLowerCase()===s); return t?"term:"+t.id:null;
 };
 
-const _CONV_KEY = "edg.collab.conv.v3";
+const _CONV_KEY = "edg.collab.conv.v4";
 const _convSeed = ()=>{ const h=3600000, now=Date.now(); return {seq:20,
   threads:[
     {id:"cv1",obj:"asset:orders",author:"dev.patel",text:"Is status = 'refunded_pending' a valid value now? The accepted-values check on status fails on it.",at:now-26*h,resolved:false,
@@ -5808,13 +5808,46 @@ const _convSeed = ()=>{ const h=3600000, now=Date.now(); return {seq:20,
   announcements:[
     {id:"an1",obj:"asset:orders",type:"Warning",title:"Backfill in progress",body:"Orders from Nov 21–22 are being reloaded. Row counts will change until Nov 24.",by:"maya.chen",at:now-6*h,posted:[]},
   ],
+  // extRef = the DigiPrise request number (internal only).
   tickets:[
-    {id:"TKT-003",subject:"Export to CSV broken in compliance report",status:"Resolved",priority:"Low",category:"Reports",requester:"dev.patel",source:"EDG",created:now-168*h,updated:now-48*h},
-    {id:"TKT-002",subject:"Data quality rule not triggering on new records",status:"Open",priority:"Med",category:"Quality",requester:"dev.patel",source:"EDG",created:now-72*h,updated:now-24*h},
-    {id:"TKT-001",subject:"Lineage view not loading for orders table",status:"In Progress",priority:"High",category:"Technical",requester:"dev.patel",source:"EDG",created:now-48*h,updated:now-4*h},
-  ].reverse()};};
+    {id:"TKT-001",extRef:"DP-48211",subject:"Lineage view not loading for orders table",status:"In Progress",priority:"High",category:"Technical",asset:"orders",
+      requester:"alex.rivera",assignee:"Rahul Menon",source:"EDG",created:now-48*h,updated:now-4*h,seen:now-4*h,
+      description:"The Lineage tab on orders spins and never draws. Other tables are fine.",
+      thread:[
+        {id:"tk1a",kind:"event",author:"",text:"Ticket raised",at:now-48*h},
+        {id:"tk1b",kind:"event",author:"",text:"Assigned to Rahul Menon",at:now-47*h},
+        {id:"tk1c",kind:"agent",author:"Rahul Menon",text:"Hi Alex, thanks for raising this. Which browser are you on, and does it happen on customers too?",at:now-47*h},
+        {id:"tk1d",kind:"event",author:"",text:"Status changed to Waiting on you",at:now-47*h},
+        {id:"tk1e",kind:"user",author:"alex.rivera",text:"Chrome 131. Only orders, customers loads fine.",at:now-30*h},
+        {id:"tk1f",kind:"event",author:"",text:"Status changed to In Progress",at:now-30*h},
+        {id:"tk1g",kind:"agent",author:"Rahul Menon",text:"Reproduced it. The orders lineage has a loop through the dbt snapshot, which stops the graph from drawing. The fix ships in tonight's release; I'll update you here once it's out.",at:now-4*h},
+      ]},
+    {id:"TKT-002",extRef:"DP-48219",subject:"Data quality rule not triggering on new records",status:"Waiting on you",priority:"Med",category:"Quality",asset:"customers",
+      requester:"alex.rivera",assignee:"Ana Torres",source:"EDG",created:now-72*h,updated:now-2*h,seen:now-24*h,
+      description:"The not-null check on customers.email ran yesterday but didn't flag the new rows loaded this morning.",
+      thread:[
+        {id:"tk2a",kind:"event",author:"",text:"Ticket raised",at:now-72*h},
+        {id:"tk2b",kind:"event",author:"",text:"Assigned to Ana Torres",at:now-70*h},
+        {id:"tk2c",kind:"agent",author:"Ana Torres",text:"Hi Alex, I'm on this. The check is scheduled daily at 06:00 UTC, so rows loaded after that wait for the next run.",at:now-70*h},
+        {id:"tk2d",kind:"user",author:"alex.rivera",text:"The load finished at 05:40 UTC though, before the run.",at:now-26*h},
+        {id:"tk2e",kind:"agent",author:"Ana Torres",text:"Thanks. Can you open the check's Runs tab and tell me the row count of the 06:00 run? That tells me whether it read the old snapshot.",at:now-2*h},
+        {id:"tk2f",kind:"event",author:"",text:"Status changed to Waiting on you",at:now-2*h},
+      ]},
+    {id:"TKT-003",extRef:"DP-48174",subject:"Export to CSV broken in compliance report",status:"Resolved",priority:"Low",category:"Reports",asset:"",
+      requester:"dev.patel",assignee:"Wei Zhang",source:"EDG",created:now-168*h,updated:now-48*h,seen:now-48*h,resolvedAt:now-48*h,
+      description:"Export to CSV downloads an empty file.",
+      thread:[
+        {id:"tk3a",kind:"event",author:"",text:"Ticket raised",at:now-168*h},
+        {id:"tk3b",kind:"event",author:"",text:"Assigned to Wei Zhang",at:now-160*h},
+        {id:"tk3c",kind:"agent",author:"Wei Zhang",text:"Hi Dev, we found it: exports over 10,000 rows were timing out. Fixed in today's release. Can you try again?",at:now-50*h},
+        {id:"tk3d",kind:"user",author:"dev.patel",text:"Works now, thanks.",at:now-49*h},
+        {id:"tk3e",kind:"agent",author:"Wei Zhang",text:"Great, closing this out.",at:now-48*h},
+        {id:"tk3f",kind:"event",author:"",text:"Resolved by Solix Support",at:now-48*h},
+      ]},
+  ]};};
 const _convLoad = ()=>{ try{ const v=JSON.parse(localStorage.getItem(_CONV_KEY)||"null"); return v&&Array.isArray(v.threads)&&Array.isArray(v.tickets)?v:null; }catch(e){ return null; } };
 let _conv = _convLoad()||_convSeed();
+_conv = {..._conv, tickets:_conv.tickets.map(t=>t.typing?{...t,typing:false}:t)}; // a reply in flight is lost on reload
 const _convSubs = new Set();
 const _convNotify = ()=>{ try{ localStorage.setItem(_CONV_KEY, JSON.stringify(_conv)); }catch(e){} _convSubs.forEach(f=>f()); };
 const useConv = ()=>{ const [,f]=useState(0); useEffect(()=>{const fn=()=>f(n=>n+1);_convSubs.add(fn);return()=>{_convSubs.delete(fn);};},[]); return _conv; };
@@ -5875,22 +5908,87 @@ const collabShare = (ch,objKey,{dest,to,note},me)=>{
     body:[note,card.body].filter(Boolean).join("\n"),kv:card.kv,at,share:objKey,uniq:true});
   _collabNotify();
   // Recorded on the object's Activity timeline.
-  _conv={..._conv,shares:[{id:_convNext("sh"),obj:objKey,ch,target,by:me,note:note||"",at},...(_conv.shares||[])]}; _convNotify();
+  const shId=_convNext("sh");
+  _conv={..._conv,shares:[{id:shId,obj:objKey,ch,target,by:me,note:note||"",at},...(_conv.shares||[])]}; _convNotify();
 };
-// Help & Support tickets are raised and worked in EDG only.
-const ticketCreate = ({subject,priority="Med",category="Technical"},me,source="EDG")=>{
+// ── Help & Support tickets ───────────────────────────────────────────────────
+// Every ticket is mirrored to DigiPrise, Solix's service desk. The UI never names
+// DigiPrise: agents appear as "Solix Support".
+//   • Submit in EDG      → a DigiPrise request is created; its number is kept in
+//                           ticket.extRef (internal only, never rendered).
+//   • Comment in EDG     → posted to the DigiPrise request as a public comment.
+//   • Agent works it     → DigiPrise webhook updates EDG: assignee, status, public
+//                           comments. Internal agent notes never come across.
+//   • Resolve / reopen   → status change sent to DigiPrise.
+// In the prototype the DigiPrise side is simulated by _dpAgent.
+const TICKET_STATUSES = ["Open","In Progress","Waiting on you","Resolved"];
+const TICKET_COLOR = (s)=>s==="Resolved"?T.green:s==="In Progress"?T.blue:s==="Waiting on you"?T.rose:T.amber;
+const TICKET_CATEGORIES = ["Technical","Quality","Access","Reports","Connections","Other"];
+const TICKET_PRIORITIES = ["Critical","High","Med","Low"];
+const TICKET_AGENTS = ["Rahul Menon","Ana Torres","Wei Zhang"];
+let _dpSeq = 48230; // DigiPrise request numbers
+let _tkMsgSeq = 0; // not _convNext: _tkUpd rebuilds _conv around the call and would drop the bump
+const _tkMsg = (author,kind,text,at)=>({id:`tm${Date.now().toString(36)}${++_tkMsgSeq}`,author,kind,text,at:at||Date.now()});
+const _tkUpd = (id,fn)=>{ _conv={..._conv,tickets:_conv.tickets.map(t=>t.id===id?fn(t):t)}; _convNotify(); };
+const _tkGet = (id)=>_conv.tickets.find(t=>t.id===id);
+const _tkPing = (tk,title,body)=>pushNotif({category:"Support",type:"assigned",event:"ticket_updated",title:`${tk.id} · ${title}`,body,to:[tk.requester],dmOnly:true,nav:"help",navArg:{ticketId:tk.id}});
+// Simulated DigiPrise agent. Real build: DigiPrise webhook → this same update path.
+const _dpAgent = (id,step)=>{
+  _tkUpd(id,t=>({...t,typing:true}));
+  setTimeout(()=>{
+    const tk=_tkGet(id); if(!tk) return;
+    if(tk.status==="Resolved"&&step!=="ack"){ _tkUpd(id,t=>({...t,typing:false})); return; }
+    const first=String(tk.requester||"").split(".")[0]; const hi=first?first[0].toUpperCase()+first.slice(1):"there";
+    const agent=tk.assignee||TICKET_AGENTS[(parseInt(String(id).replace(/\D/g,""),10)||0)%TICKET_AGENTS.length];
+    const last=[...(tk.thread||[])].reverse().find(m=>m.kind==="user");
+    const said=String(last?.text||"").toLowerCase();
+    let msg, status, events=[];
+    if(step==="ack"){
+      if(!tk.assignee) events.push(_tkMsg("","event",`Assigned to ${agent}`));
+      msg=`Hi ${hi}, thanks for raising this. I'm looking into it now. Could you share the asset or page where you see it, and roughly when it started?`;
+      status="Waiting on you";
+    } else if(/\b(works|working|fixed|resolved|all good|confirmed)\b/.test(said)){
+      msg=`Great, glad it's working. I'll close this out. Reply here if it comes back and the ticket reopens.`;
+      status="Resolved";
+    } else if((tk.thread||[]).filter(m=>m.kind==="agent").length>=2){
+      msg=`Thanks, that's what I needed. We've applied a fix on our side. Can you check again and confirm it works for you?`;
+      status="Waiting on you";
+    } else {
+      msg=`Thanks for the detail. I've reproduced it and passed it to engineering. I'll update you here as soon as there's a fix.`;
+      status="In Progress";
+    }
+    const at=Date.now();
+    _tkUpd(id,t=>({...t,typing:false,assignee:agent,status,updated:at,resolvedAt:status==="Resolved"?at:t.resolvedAt,
+      thread:[...(t.thread||[]),...events,_tkMsg(agent,"agent",msg,at),...(status!==t.status?[_tkMsg("","event",`Status changed to ${status}`,at)]:[])]}));
+    _tkPing(tk,status==="Resolved"?"Resolved by Solix Support":"Solix Support replied",msg.length>120?msg.slice(0,120)+"…":msg);
+  }, step==="ack"?2500:4000);
+};
+const ticketCreate = ({subject,description="",priority="Med",category="Technical",asset=""},me,source="EDG")=>{
   const nums=_conv.tickets.map(t=>parseInt(String(t.id).replace(/\D/g,""),10)||0); const id=`TKT-${String(Math.max(0,...nums)+1).padStart(3,"0")}`; const at=Date.now();
-  const tk={id,subject:String(subject).trim(),status:"Open",priority,category,requester:me,source,created:at,updated:at};
-  _conv={..._conv,tickets:[tk,..._conv.tickets]}; _convNotify(); return tk;
+  const tk={id,extRef:`DP-${++_dpSeq}`,subject:String(subject).trim(),description:String(description).trim(),status:"Open",priority,category,asset:asset||"",
+    requester:me,assignee:"",source,created:at,updated:at,seen:at,
+    thread:[_tkMsg("","event","Ticket raised",at)]};
+  _conv={..._conv,tickets:[tk,..._conv.tickets]}; _convNotify();
+  _dpAgent(id,"ack");
+  return tk;
 };
-const TICKET_STEPS = ["Open","In Progress","Resolved"];
-const ticketSetStatus = (id,status,by,via="EDG")=>{
-  const tk=_conv.tickets.find(x=>x.id===id); if(!tk||tk.status===status) return null;
-  _conv={..._conv,tickets:_conv.tickets.map(x=>x.id===id?{...x,status,updated:Date.now(),updatedBy:by}:x)}; _convNotify(); _collabNotify();
-  if(tk.requester!==by) pushNotif({category:"Support",type:"assigned",event:"ticket_updated",title:`${id} ${status==="Resolved"?"resolved":`moved to ${status}`} · ${tk.subject}`,
-    body:`By @${by}${via!=="EDG"?` in ${via}`:""}`,to:[tk.requester],dmOnly:true});
-  return {ok:true,msg:`${id} → ${status}`};
+const ticketComment = (id,text,me)=>{
+  const t=String(text||"").trim(); const tk=_tkGet(id); if(!t||!tk) return;
+  const at=Date.now(); const reopen=tk.status==="Resolved";
+  const next=reopen?"Open":tk.status==="Waiting on you"?"In Progress":tk.status;
+  _tkUpd(id,x=>({...x,status:next,updated:at,seen:at,resolvedAt:reopen?null:x.resolvedAt,
+    thread:[...(x.thread||[]),_tkMsg(me,"user",t,at),...(next!==x.status?[_tkMsg("","event",reopen?"Reopened":`Status changed to ${next}`,at)]:[])]}));
+  _dpAgent(id,reopen?"ack":"reply");
 };
+const ticketSetStatus = (id,status,by)=>{
+  const tk=_tkGet(id); if(!tk||tk.status===status) return null;
+  const at=Date.now(); const label=status==="Resolved"?`Resolved by @${by}`:status==="Open"?`Reopened by @${by}`:`Status changed to ${status}`;
+  _tkUpd(id,x=>({...x,status,updated:at,seen:at,resolvedAt:status==="Resolved"?at:null,thread:[...(x.thread||[]),_tkMsg("","event",label,at)]}));
+  if(status==="Open") _dpAgent(id,"ack");
+  return {ok:true,msg:`${id} · ${status==="Open"?"Reopened":status}`};
+};
+const ticketSeen = (id)=>{ const tk=_tkGet(id); if(tk&&tk.seen!==tk.updated) _tkUpd(id,x=>({...x,seen:x.updated})); };
+const ticketUnread = (tk)=>[...(tk.thread||[])].reverse().some(m=>m.kind==="agent"&&m.at>(tk.seen||0));
 // Incidents
 const collabIncidentPost = (inc,chs)=>{
   const o=collabObj("incident:"+inc.id); const out=[];
@@ -7030,9 +7128,199 @@ const UserMenu = () => {
 
 
 // ─────────────────────────────────────────────
+// Help & Support › Support: tickets with the full back-and-forth with Solix Support.
+// Tickets sync with DigiPrise behind the scenes (see ticketCreate); nothing here names it.
+let _helpJump = null; // ticket id handed over by a bell notification (handleNav("help"))
+const SupportTickets = ({me, jump, onJumped}) => {
+  const conv = useConv();
+  const {role} = useRole(); const isAdmin = role==="Admin"||role==="admin";
+  const [view,setView] = useState("list"); // list | new | ticket
+  const [selId,setSelId] = useState(null);
+  const [filter,setFilter] = useState("open");
+  const [q,setQ] = useState("");
+  const blank = {subject:"",description:"",category:"Technical",priority:"Med",asset:""};
+  const [draft,setDraft] = useState(blank);
+  const [reply,setReply] = useState("");
+  const threadRef = useRef(null);
+  useEffect(()=>{ if(jump){ setSelId(jump); setView("ticket"); onJumped&&onJumped(); } },[jump]);
+  const mine = conv.tickets.filter(t=>isAdmin||t.requester===me);
+  const tk = selId ? conv.tickets.find(t=>t.id===selId) : null;
+  useEffect(()=>{ if(view==="ticket"&&tk) ticketSeen(tk.id); },[view,selId,tk&&tk.updated]);
+  useEffect(()=>{ if(threadRef.current) threadRef.current.scrollTop=threadRef.current.scrollHeight; },[view,selId,tk&&(tk.thread||[]).length,tk&&tk.typing]);
+
+  const sorted = [...mine].sort((a,b)=>(b.updated||0)-(a.updated||0));
+  const isOpen = (t)=>t.status!=="Resolved";
+  const FILTERS = [["open","Open",mine.filter(isOpen).length],["waiting","Waiting on you",mine.filter(t=>t.status==="Waiting on you").length],
+    ["resolved","Resolved",mine.filter(t=>!isOpen(t)).length],["all","All",mine.length]];
+  const ql = q.trim().toLowerCase();
+  const list = sorted.filter(t=>filter==="all"||(filter==="open"&&isOpen(t))||(filter==="waiting"&&t.status==="Waiting on you")||(filter==="resolved"&&!isOpen(t)))
+    .filter(t=>!ql||`${t.id} ${t.subject} ${t.description||""} ${t.category} ${t.asset||""}`.toLowerCase().includes(ql));
+  const res = mine.filter(t=>t.status==="Resolved"&&t.resolvedAt&&t.created);
+  const avgH = res.length ? res.reduce((n,t)=>n+(t.resolvedAt-t.created),0)/res.length/3600000 : null;
+  const avg = avgH==null ? "—" : avgH<24 ? `${Math.max(1,Math.round(avgH))}h` : `${(avgH/24).toFixed(1)}d`;
+
+  const inp = {width:"100%",padding:"8px 11px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8,color:T.text,fontSize:12.5,outline:"none",boxSizing:"border-box",fontFamily:"inherit"};
+  const lbl = {display:"block",fontSize:11.5,fontWeight:600,color:T.textSub,marginBottom:5};
+  const btn = (primary,disabled)=>({padding:"7px 14px",borderRadius:8,fontSize:12,fontWeight:600,cursor:disabled?"default":"pointer",opacity:disabled?.55:1,
+    background:primary?T.accent:"transparent",border:primary?"none":`1px solid ${T.border}`,color:primary?"#fff":T.textSub});
+  const Badge = ({s})=>{ const c=TICKET_COLOR(s); return <span style={{fontSize:10.5,fontWeight:600,padding:"2px 8px",borderRadius:99,background:`${c}18`,color:c,border:`1px solid ${c}30`,whiteSpace:"nowrap"}}>{s}</span>; };
+  const Avatar = ({name,agent})=>{ const ini=String(name||"?").split(/[.\s]/).map(x=>x[0]||"").join("").toUpperCase().slice(0,2);
+    return <div style={{width:28,height:28,borderRadius:"50%",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:10.5,fontWeight:700,
+      background:agent?T.accentDim:T.bgHover,color:agent?T.accent:T.textSub,border:`1px solid ${agent?T.accent+"33":T.border}`}}>{ini}</div>; };
+  const back = (
+    <button onClick={()=>{setView("list");setReply("");}} style={{display:"inline-flex",alignItems:"center",gap:5,background:"none",border:"none",padding:0,fontSize:12,fontWeight:600,color:T.textSub,cursor:"pointer"}}>
+      <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M7.5 2.5L4 6l3.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>Tickets
+    </button>
+  );
+  const fmtDate = (at)=>at?new Date(at).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"—";
+  const lastMsg = (t)=>[...(t.thread||[])].reverse().find(m=>m.kind!=="event");
+
+  // ── New ticket ──
+  if(view==="new"){
+    const ok = draft.subject.trim().length>0;
+    const submit = ()=>{ if(!ok) return; const t=ticketCreate(draft,me,"EDG"); setDraft(blank); setSelId(t.id); setView("ticket"); };
+    return (
+      <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
+        <div style={{padding:"12px 18px",borderBottom:`1px solid ${T.border}`,flexShrink:0}}>{back}</div>
+        <div style={{flex:1,overflowY:"auto",padding:18,display:"flex",flexDirection:"column",gap:14}}>
+          <div style={{fontSize:14,fontWeight:700,color:T.text}}>New ticket</div>
+          <div><label style={lbl}>Subject</label>
+            <input autoFocus value={draft.subject} onChange={e=>setDraft(d=>({...d,subject:e.target.value}))} placeholder="Short summary of the issue" style={inp}/></div>
+          <div><label style={lbl}>Description</label>
+            <textarea value={draft.description} onChange={e=>setDraft(d=>({...d,description:e.target.value}))} rows={5} placeholder="What happened, what you expected, steps to reproduce" style={{...inp,resize:"vertical",lineHeight:1.5}}/></div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+            <div><label style={lbl}>Category</label>
+              <select value={draft.category} onChange={e=>setDraft(d=>({...d,category:e.target.value}))} style={inp}>{TICKET_CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
+            <div><label style={lbl}>Priority</label>
+              <select value={draft.priority} onChange={e=>setDraft(d=>({...d,priority:e.target.value}))} style={inp}>{TICKET_PRIORITIES.map(c=><option key={c}>{c}</option>)}</select></div>
+          </div>
+          <div><label style={lbl}>Related asset</label>
+            <input list="tk-assets" value={draft.asset} onChange={e=>setDraft(d=>({...d,asset:e.target.value}))} placeholder="Optional" style={inp}/>
+            <datalist id="tk-assets">{(typeof ASSETS!=="undefined"?ASSETS:[]).slice(0,300).map(a=><option key={a.id} value={a.name}/>)}</datalist></div>
+        </div>
+        <div style={{padding:"12px 18px",borderTop:`1px solid ${T.border}`,display:"flex",justifyContent:"flex-end",gap:8,flexShrink:0}}>
+          <button onClick={()=>{setDraft(blank);setView("list");}} style={btn(false)}>Cancel</button>
+          <button onClick={submit} disabled={!ok} style={btn(true,!ok)}>Submit ticket</button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Ticket detail + conversation ──
+  if(view==="ticket"&&tk){
+    const resolved = tk.status==="Resolved";
+    const send = ()=>{ if(!reply.trim()) return; ticketComment(tk.id,reply,me); setReply(""); };
+    const fields = [["Status",<Badge s={tk.status}/>],["Priority",tk.priority],["Category",tk.category],
+      ["Assignee",tk.assignee?`${tk.assignee} · Solix Support`:"Unassigned"],["Raised by","@"+tk.requester],["Created",fmtDate(tk.created)],
+      ["Updated",_agoAny(tk.updated)],["Related asset",tk.asset||"—"]];
+    return (
+      <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
+        <div style={{padding:"12px 18px",borderBottom:`1px solid ${T.border}`,flexShrink:0,display:"flex",alignItems:"center",gap:8}}>
+          {back}<span style={{flex:1}}/>
+          {resolved
+            ? <button onClick={()=>ticketSetStatus(tk.id,"Open",me)} style={btn(false)}>Reopen</button>
+            : <button onClick={()=>ticketSetStatus(tk.id,"Resolved",me)} style={{...btn(false),color:T.green,borderColor:T.green+"55"}}>Mark resolved</button>}
+        </div>
+        <div ref={threadRef} style={{flex:1,overflowY:"auto",padding:18,display:"flex",flexDirection:"column",gap:14}}>
+          <div>
+            <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}>
+              <span style={{fontSize:11,fontFamily:"'Geist Mono',monospace",color:T.textMuted}}>{tk.id}</span><Badge s={tk.status}/>
+            </div>
+            <div style={{fontSize:15,fontWeight:700,color:T.text,lineHeight:1.35}}>{tk.subject}</div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"auto 1fr",gap:"6px 14px",fontSize:12,padding:"12px 14px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:10}}>
+            {fields.map(([k,v])=><React.Fragment key={k}><span style={{color:T.textMuted}}>{k}</span><span style={{color:T.text,fontWeight:500}}>{v}</span></React.Fragment>)}
+          </div>
+          {tk.description&&<div>
+            <div style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:".07em",marginBottom:6}}>Description</div>
+            <div style={{fontSize:12.5,color:T.text,lineHeight:1.55,whiteSpace:"pre-wrap"}}>{tk.description}</div>
+          </div>}
+          <div style={{fontSize:10.5,fontWeight:700,color:T.textMuted,textTransform:"uppercase",letterSpacing:".07em",marginTop:2}}>Conversation</div>
+          {(tk.thread||[]).map(m=> m.kind==="event" ? (
+            <div key={m.id} style={{display:"flex",alignItems:"center",gap:8,fontSize:11,color:T.textMuted}}>
+              <span style={{flex:1,height:1,background:T.border}}/>{m.text} · {_agoAny(m.at)}<span style={{flex:1,height:1,background:T.border}}/>
+            </div>
+          ) : (
+            <div key={m.id} style={{display:"flex",gap:10}}>
+              <Avatar name={m.author} agent={m.kind==="agent"}/>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:4,flexWrap:"wrap"}}>
+                  <span style={{fontSize:12.5,fontWeight:700,color:T.text}}>{m.kind==="agent"?m.author:"@"+m.author}</span>
+                  {m.kind==="agent"&&<span style={{fontSize:10,fontWeight:700,padding:"1px 6px",borderRadius:4,background:T.accentDim,color:T.accent}}>Solix Support</span>}
+                  <span style={{fontSize:10.5,color:T.textMuted}} title={fmtDate(m.at)}>{_agoAny(m.at)}</span>
+                </div>
+                <div style={{fontSize:12.5,color:T.text,lineHeight:1.55,whiteSpace:"pre-wrap",wordBreak:"break-word",padding:"9px 12px",borderRadius:"2px 10px 10px 10px",
+                  background:m.kind==="agent"?T.bgElevated:T.bgSurface,border:`1px solid ${T.border}`}}>{m.text}</div>
+              </div>
+            </div>
+          ))}
+          {tk.typing&&<div style={{display:"flex",alignItems:"center",gap:8,fontSize:11.5,color:T.textMuted}}>
+            <span style={{display:"inline-flex",gap:3}}>{[0,1,2].map(i=><span key={i} style={{width:5,height:5,borderRadius:"50%",background:T.accent,display:"inline-block",animation:`pulse2 1.2s ${i*0.2}s infinite`}}/>)}</span>
+            {tk.assignee||"Solix Support"} is typing
+          </div>}
+        </div>
+        <div style={{padding:"12px 18px",borderTop:`1px solid ${T.border}`,flexShrink:0}}>
+          <textarea value={reply} onChange={e=>setReply(e.target.value)} rows={3}
+            onKeyDown={e=>{ if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)) send(); }}
+            placeholder={resolved?"Reply to reopen this ticket":"Reply to Solix Support"} style={{...inp,resize:"none",lineHeight:1.5}}/>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginTop:8}}>
+            <span style={{fontSize:10.5,color:T.textMuted}}>Ctrl+Enter to send</span>
+            <button onClick={send} disabled={!reply.trim()} style={btn(true,!reply.trim())}>{resolved?"Send and reopen":"Send"}</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Ticket list ──
+  return (
+    <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
+      <div style={{padding:"12px 16px",borderBottom:`1px solid ${T.border}`,display:"flex",gap:8,flexShrink:0}}>
+        {[["Open",FILTERS[0][2],T.amber],["Waiting on you",FILTERS[1][2],T.rose],["Avg resolution",avg,T.blue]].map(([k,v,c])=>(
+          <div key={k} style={{flex:1,padding:"8px 11px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8}}>
+            <div style={{fontSize:10,color:T.textMuted,textTransform:"uppercase",letterSpacing:"0.06em",marginBottom:2,whiteSpace:"nowrap"}}>{k}</div>
+            <div style={{fontSize:18,fontWeight:700,color:c}}>{v}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{padding:"10px 16px 8px",display:"flex",gap:8,flexShrink:0}}>
+        <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search tickets" style={{...inp,padding:"7px 11px"}}/>
+        <button onClick={()=>{setDraft(blank);setView("new");}} style={{...btn(true),whiteSpace:"nowrap"}}>New ticket</button>
+      </div>
+      <div style={{padding:"0 16px 10px",display:"flex",gap:6,flexWrap:"wrap",flexShrink:0,borderBottom:`1px solid ${T.border}`}}>
+        {FILTERS.map(([k,l,n])=>{ const on=filter===k; return (
+          <button key={k} onClick={()=>setFilter(k)} style={{display:"inline-flex",alignItems:"center",gap:5,padding:"3px 10px",borderRadius:99,fontSize:11.5,fontWeight:on?700:500,cursor:"pointer",
+            border:`1px solid ${on?T.accent:T.border}`,background:on?T.accentDim:"transparent",color:on?T.accent:T.textSub}}>
+            {l}<span style={{fontSize:10,opacity:.75,fontFamily:"'Geist Mono',monospace"}}>{n}</span></button>
+        );})}
+      </div>
+      <div style={{flex:1,overflowY:"auto"}}>
+        {list.length===0&&<div style={{padding:"28px 16px",textAlign:"center",fontSize:12.5,color:T.textMuted}}>No tickets</div>}
+        {list.map(t=>{ const lm=lastMsg(t); const unread=ticketUnread(t); return (
+          <div key={t.id} onClick={()=>{setSelId(t.id);setView("ticket");}} style={{padding:"12px 16px",borderBottom:`1px solid ${T.border}`,cursor:"pointer",transition:"background .1s"}}
+            onMouseEnter={e=>e.currentTarget.style.background=T.bgHover} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+            <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}>
+              {unread&&<span title="New reply" style={{width:7,height:7,borderRadius:"50%",background:T.accent,flexShrink:0}}/>}
+              <span style={{fontSize:10.5,fontFamily:"'Geist Mono',monospace",color:T.textMuted}}>{t.id}</span>
+              <span style={{flex:1}}/><Badge s={t.status}/>
+            </div>
+            <div style={{fontSize:12.5,color:T.text,fontWeight:unread?700:500,lineHeight:1.4,marginBottom:3}}>{t.subject}</div>
+            {t.typing
+              ? <div style={{fontSize:11.5,color:T.accent,marginBottom:3}}>{t.assignee||"Solix Support"} is typing…</div>
+              : lm&&<div style={{fontSize:11.5,color:T.textSub,marginBottom:3,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
+                  <span style={{fontWeight:600}}>{lm.kind==="agent"?"Solix Support":"You"}:</span> {lm.text}</div>}
+            <div style={{fontSize:11,color:T.textMuted}}>Updated {_agoAny(t.updated)} · {t.priority} · {t.category}{isAdmin&&t.requester!==me?` · @${t.requester}`:""}</div>
+          </div>
+        );})}
+      </div>
+    </div>
+  );
+};
+
+// ─────────────────────────────────────────────
 // DOCBOT (Help & Support Drawer)
 // ─────────────────────────────────────────────
-const DocBot = ({open:extOpen, setOpen:extSetOpen}) => {
+const DocBot = ({open:extOpen, setOpen:extSetOpen, jumpKey}) => {
   const [intOpen, setIntOpen] = useState(false);
   const open = extOpen !== undefined ? extOpen : intOpen;
   const setOpen = extSetOpen || setIntOpen;
@@ -7044,11 +7332,10 @@ const DocBot = ({open:extOpen, setOpen:extSetOpen}) => {
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
   const [expandedCat, setExpandedCat] = useState("Getting Started");
-  const conv = useConv(); const co = useCollab(); const {roleCfg:dbRoleCfg} = useRole(); const dbMe = collabMeOf(dbRoleCfg);
-  const tickets = conv.tickets.map(t=>({...t, created:_agoAny(t.created), updated:_agoAny(t.updated)}));
-  const [showNewTicket,  setShowNewTicket]  = useState(false);
-  const [selectedTicket, setSelectedTicket] = useState(null);
-  const [newTicket,      setNewTicket]      = useState({subject:"",priority:"Med",category:"Technical"});
+  const {roleCfg:dbRoleCfg} = useRole(); const dbMe = collabMeOf(dbRoleCfg);
+  const conv = useConv(); const unreadTickets = conv.tickets.filter(t=>t.requester===dbMe&&ticketUnread(t)).length;
+  const [jumpTicket, setJumpTicket] = useState(null);
+  useEffect(()=>{ if(open&&_helpJump){ setTab("support"); setJumpTicket(_helpJump); _helpJump=null; } },[open,jumpKey]);
   const msgRef = useRef(null);
   useEffect(()=>{if(msgRef.current)msgRef.current.scrollTop=msgRef.current.scrollHeight;},[messages,typing]);
 
@@ -7074,7 +7361,7 @@ const DocBot = ({open:extOpen, setOpen:extSetOpen}) => {
       {open&&(
         <>
           <div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,zIndex:700,background:"rgba(0,0,0,.25)",backdropFilter:"blur(2px)"}}/>
-          <div className="slideIn" style={{position:"fixed",top:0,right:0,bottom:0,zIndex:800,width:420,background:T.bgSurface,borderLeft:`1px solid ${T.border}`,display:"flex",flexDirection:"column",boxShadow:"-8px 0 40px rgba(0,0,0,.18)"}}>
+          <div className="slideIn" style={{position:"fixed",top:0,right:0,bottom:0,zIndex:800,width:tab==="support"?480:420,background:T.bgSurface,borderLeft:`1px solid ${T.border}`,display:"flex",flexDirection:"column",boxShadow:"-8px 0 40px rgba(0,0,0,.18)"}}>
             <div style={{padding:"16px 20px 0",borderBottom:`1px solid ${T.border}`,flexShrink:0}}>
               <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
                 <div style={{display:"flex",alignItems:"center",gap:10}}>
@@ -7092,7 +7379,7 @@ const DocBot = ({open:extOpen, setOpen:extSetOpen}) => {
               </div>
               <div style={{display:"flex",gap:0}}>
                 {[{id:"docs",l:"Docs"},{id:"ask",l:"Ask AI"},{id:"support",l:"Support"}].map(t=>(
-                  <button key={t.id} onClick={()=>setTab(t.id)} style={{flex:1,padding:"8px 0",background:"transparent",border:"none",borderBottom:`2px solid ${tab===t.id?T.accent:"transparent"}`,color:tab===t.id?T.text:T.textMuted,fontSize:11.5,fontWeight:tab===t.id?600:400,cursor:"pointer",transition:"all .12s",marginBottom:-1}}>{t.l}</button>
+                  <button key={t.id} onClick={()=>setTab(t.id)} style={{flex:1,padding:"8px 0",background:"transparent",border:"none",borderBottom:`2px solid ${tab===t.id?T.accent:"transparent"}`,color:tab===t.id?T.text:T.textMuted,fontSize:11.5,fontWeight:tab===t.id?600:400,cursor:"pointer",transition:"all .12s",marginBottom:-1}}>{t.l}{t.id==="support"&&unreadTickets>0&&<span style={{marginLeft:6,fontSize:10,fontWeight:700,padding:"0 6px",borderRadius:99,background:T.accent,color:"#fff"}}>{unreadTickets}</span>}</button>
                 ))}
               </div>
             </div>
@@ -7166,98 +7453,7 @@ const DocBot = ({open:extOpen, setOpen:extSetOpen}) => {
               </div>
             )}
 
-            {tab==="support"&&(
-              <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
-                {/* Stats */}
-                <div style={{padding:"10px 16px 10px",borderBottom:`1px solid ${T.border}`,display:"flex",gap:10,flexShrink:0}}>
-                  <div style={{flex:1,padding:"9px 12px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8}}>
-                    <div style={{fontSize:10,color:T.textMuted,textTransform:"uppercase",letterSpacing:"0.07em",marginBottom:2}}>Open Tickets</div>
-                    <div style={{fontSize:20,fontWeight:700,color:T.amber}}>{tickets.filter(t=>t.status!=="Resolved").length}</div>
-                  </div>
-                  <div style={{flex:1,padding:"9px 12px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8}}>
-                    <div style={{fontSize:10,color:T.textMuted,textTransform:"uppercase",letterSpacing:"0.07em",marginBottom:2}}>Avg Resolution</div>
-                    <div style={{fontSize:20,fontWeight:700,color:T.blue}}>1.4d</div>
-                  </div>
-                </div>
-                {/* Header + new ticket toggle */}
-                <div style={{padding:"10px 16px 6px",display:"flex",alignItems:"center",justifyContent:"space-between",flexShrink:0}}>
-                  <span style={{fontSize:12,fontWeight:600,color:T.text}}>Tickets</span>
-                  <button onClick={()=>setShowNewTicket(v=>!v)} style={{display:"flex",alignItems:"center",gap:5,padding:"5px 12px",borderRadius:7,background:showNewTicket?T.bgHover:T.accentDim,border:`1px solid ${showNewTicket?T.border:T.accent+"44"}`,color:showNewTicket?T.textSub:T.accent,fontSize:11.5,fontWeight:600,cursor:"pointer",transition:"all .12s"}}>
-                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" style={{transform:showNewTicket?"rotate(45deg)":"none",transition:"transform .15s"}}><path d="M5 1v8M1 5h8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>
-                    {showNewTicket?"Cancel":"New Ticket"}
-                  </button>
-                </div>
-                {/* New ticket form */}
-                {showNewTicket&&(
-                  <div style={{padding:"0 16px 12px",borderBottom:`1px solid ${T.border}`,flexShrink:0}}>
-                    <textarea value={newTicket.subject} onChange={e=>setNewTicket(p=>({...p,subject:e.target.value}))} placeholder="Describe your issue in detail…"
-                      style={{width:"100%",padding:"9px 12px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:8,color:T.text,fontSize:12,outline:"none",resize:"none",height:64,lineHeight:1.5,boxSizing:"border-box"}}
-                      onFocus={e=>e.target.style.borderColor=T.accent} onBlur={e=>e.target.style.borderColor=T.border}/>
-                    <div style={{display:"flex",gap:8,marginTop:8}}>
-                      <select value={newTicket.category} onChange={e=>setNewTicket(p=>({...p,category:e.target.value}))} style={{flex:1,padding:"6px 10px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:7,color:T.text,fontSize:11.5,outline:"none"}}>
-                        {["Technical","Quality","Access","Reports","Other"].map(c=><option key={c}>{c}</option>)}
-                      </select>
-                      <select value={newTicket.priority} onChange={e=>setNewTicket(p=>({...p,priority:e.target.value}))} style={{flex:1,padding:"6px 10px",background:T.bgElevated,border:`1px solid ${T.border}`,borderRadius:7,color:T.text,fontSize:11.5,outline:"none"}}>
-                        {["Critical","High","Med","Low"].map(c=><option key={c}>{c}</option>)}
-                      </select>
-                    </div>
-                    <button disabled={!newTicket.subject.trim()} onClick={()=>{
-                      ticketCreate({subject:newTicket.subject,priority:newTicket.priority,category:newTicket.category},dbMe,"EDG");
-                      setNewTicket({subject:"",priority:"Med",category:"Technical"});
-                      setShowNewTicket(false);
-                    }} style={{marginTop:8,width:"100%",padding:"8px 0",borderRadius:8,background:newTicket.subject.trim()?T.accent:"rgba(238,36,36,.2)",border:"none",color:"#fff",fontSize:12,fontWeight:600,cursor:newTicket.subject.trim()?"pointer":"default",transition:"background .15s"}}>
-                      Submit Ticket
-                    </button>
-                  </div>
-                )}
-                {/* Ticket list */}
-                <div style={{flex:1,overflowY:"auto"}}>
-                  {tickets.map(ticket=>{
-                    const isSelected = selectedTicket===ticket.id;
-                    const statusColor = ticket.status==="Resolved"?T.green:ticket.status==="In Progress"?T.blue:T.amber;
-                    const STEPS = ["Submitted","In Review","In Progress","Resolved"];
-                    const stepIdx = ticket.status==="Resolved"?3:ticket.status==="In Progress"?2:1;
-                    return (
-                      <div key={ticket.id} onClick={()=>setSelectedTicket(isSelected?null:ticket.id)} style={{padding:"12px 16px",borderBottom:`1px solid ${T.border}`,cursor:"pointer",transition:"background .1s"}}
-                        onMouseEnter={e=>e.currentTarget.style.background=T.bgHover}
-                        onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-                        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}>
-                          <span style={{fontSize:10.5,fontFamily:"'Geist Mono',monospace",color:T.textMuted,flexShrink:0}}>{ticket.id}</span>
-                          <span style={{flex:1}}/>
-                          <span style={{fontSize:10.5,fontWeight:600,padding:"2px 7px",borderRadius:5,background:`${statusColor}18`,color:statusColor,border:`1px solid ${statusColor}30`}}>{ticket.status}</span>
-                          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" style={{color:T.textMuted,transform:isSelected?"rotate(180deg)":"none",transition:"transform .15s"}}><path d="M2 3.5l3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/></svg>
-                        </div>
-                        <div style={{fontSize:12.5,color:T.text,lineHeight:1.4,marginBottom:4}}>{ticket.subject}</div>
-                        <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap",fontSize:11,color:T.textMuted}}>
-                          <span>Updated {ticket.updated} · {ticket.priority} priority · {ticket.category} · @{ticket.requester}</span>
-                          {ticket.source&&ticket.source!=="EDG"&&<CollabChip ch={ticket.source==="Slack"?"slack":"teams"}>{ticket.source}</CollabChip>}
-                        </div>
-                        {isSelected&&(
-                          <div style={{marginTop:12,paddingTop:12,borderTop:`1px solid ${T.border}`}}>
-                            <div style={{fontSize:11,fontWeight:600,color:T.textMuted,textTransform:"uppercase",letterSpacing:"0.07em",marginBottom:10}}>Progress</div>
-                            <div style={{display:"flex",alignItems:"flex-start",gap:0,position:"relative"}}>
-                              {STEPS.map((step,i)=>(
-                                <div key={step} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",position:"relative"}}>
-                                  {i<STEPS.length-1&&<div style={{position:"absolute",top:5,left:"50%",width:"100%",height:2,background:i<stepIdx?T.accent:T.border,zIndex:0}}/>}
-                                  <div style={{width:12,height:12,borderRadius:"50%",background:i<=stepIdx?T.accent:T.bgElevated,border:`2px solid ${i<=stepIdx?T.accent:T.border}`,zIndex:1,flexShrink:0,marginBottom:5}}/>
-                                  <div style={{fontSize:9.5,color:i<=stepIdx?T.text:T.textMuted,textAlign:"center",lineHeight:1.3}}>{step}</div>
-                                </div>
-                              ))}
-                            </div>
-                            {ticket.status!=="Resolved"&&(
-                              <div style={{display:"flex",gap:8,marginTop:12}}>
-                                <button onClick={e=>{e.stopPropagation();}} style={{flex:1,padding:"6px 0",borderRadius:7,background:T.bgElevated,border:`1px solid ${T.border}`,color:T.textSub,fontSize:11.5,cursor:"pointer"}}>Add Comment</button>
-                                <button onClick={e=>{e.stopPropagation();ticketSetStatus(ticket.id,"Resolved",dbMe,"EDG");setSelectedTicket(null);}} style={{flex:1,padding:"6px 0",borderRadius:7,background:T.green+"18",border:`1px solid ${T.green}30`,color:T.green,fontSize:11.5,fontWeight:600,cursor:"pointer"}}>Mark Resolved</button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            {tab==="support"&&<SupportTickets me={dbMe} jump={jumpTicket} onJumped={()=>setJumpTicket(null)}/>}
 
           </div>
         </>
@@ -75658,6 +75854,7 @@ export default function App(){
   const [themeKey, setThemeKey] = useState(0);
   const [sideExp,  setSideExp]  = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [helpJumpKey, setHelpJumpKey] = useState(0);
   const [deepLinkPolicyId, setDeepLinkPolicyId] = useState(null);
   const [deepLinkTagId, setDeepLinkTagId] = useState(null);
   const [deepLinkDomainId, setDeepLinkDomainId] = useState(null);
@@ -75679,6 +75876,7 @@ export default function App(){
     // Data Ask is no longer a page: asking happens in the Copilot, and what used
     // to live on the page (Answer Spaces and their review) lives in Settings.
     if(id==="dataask"){ id="settings"; payload={...(payload||{}), section:"dataask"}; }
+    if(id==="help"){ _helpJump = payload?.ticketId || null; setHelpOpen(true); setHelpJumpKey(k=>k+1); return; }
     if(id==="settings"){ _settingsJump = payload?.section || null; if(payload?.aiTab) _aiTabJump = payload.aiTab; setSettingsKey(k=>k+1); }
     // Guard: redirect disallowed pages to home
     if(!allowedNav.includes(id) && id!=="profile") { setNav("home"); return; }
@@ -75778,7 +75976,7 @@ export default function App(){
         <main style={{flex:1,marginLeft:sideExp?EXPANDED_W:COLLAPSED_W,height:"100vh",overflowY:"auto",display:"flex",flexDirection:"column",background:T.bg,transition:"margin-left .2s ease"}}>
           {renderPage()}
         </main>
-        <DocBot open={helpOpen} setOpen={setHelpOpen}/>
+        <DocBot open={helpOpen} setOpen={setHelpOpen} jumpKey={helpJumpKey}/>
         {/* Mounted unconditionally so the conversation survives navigation. */}
         <CopilotDock open={cpOpen} onClose={()=>setCpOpen(false)} onNav={handleNav} onToast={showToast} req={cpReq}
           ctx={{nav, asset: assetStack.length>0 ? assetStack[assetStack.length-1] : null}}/>
